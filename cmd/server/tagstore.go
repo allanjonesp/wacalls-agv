@@ -184,3 +184,26 @@ func (s *tagStore) DetachFromChat(ctx context.Context, sessionID, chatJID, tagID
 		sessionID, chatJID, tagID)
 	return err
 }
+
+// FindOrCreateByName devolve a etiqueta global com esse nome (sem diferenciar
+// maiúsculas) ou cria uma nova. Usada pela detecção automática de origem.
+func (s *tagStore) FindOrCreateByName(ctx context.Context, name, color string) (tagRow, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return tagRow{}, errors.New("name required")
+	}
+	var t tagRow
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, name, color, owner_id, created_at FROM tags WHERE lower(name) = lower(?) ORDER BY created_at ASC LIMIT 1`, name).
+		Scan(&t.ID, &t.Name, &t.Color, &t.OwnerID, &t.CreatedAt)
+	if err == nil {
+		return t, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return tagRow{}, err
+	}
+	if color == "" {
+		color = "#57adf8"
+	}
+	return s.Create(ctx, name, color, "")
+}

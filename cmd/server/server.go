@@ -189,6 +189,7 @@ func newServer(ctx context.Context, dbPath, staticDir string, maxCalls int, log 
 	mgr.messages = messages
 	mgr.chatMeta = chatMeta
 	mgr.kanban = kanban
+	mgr.tags = tags
 	mgr.calls = callStore
 	exec := newFlowExecutor(flows, log)
 	mgr.flowExec = exec

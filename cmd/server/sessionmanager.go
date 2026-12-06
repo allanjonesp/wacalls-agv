@@ -26,6 +26,7 @@ type SessionManager struct {
 	messages *messageStore
 	chatMeta *chatMetaStore
 	kanban   *kanbanStore
+	tags     *tagStore
 	calls    *callStore
 	// UserTenantFn resolves a user/operator to the tenant root company.
 	// It lets the connection list stay shared inside one company while never

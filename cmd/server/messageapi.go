@@ -69,6 +69,10 @@ func (s *Session) handleWAMessage(evt *events.Message) {
 		onInboundMessage(s.id, row.ChatJID)
 	}
 	s.upsertChatMeta(row, evt.Info.PushName, evt.Info.IsGroup)
+	// Origem do lead (anúncio Meta, site, Google): etiqueta + nota no card.
+	if !row.FromMe && !evt.Info.IsGroup && !isGroupChatJID(row.ChatJID) {
+		s.applyLeadOrigin(row, evt.Message)
+	}
 	s.mgr.broker.emitMessage(row)
 	// If the customer is answering a previously-sent satisfaction survey,
 	// capture the score and skip the regular flow routing for this reply.
