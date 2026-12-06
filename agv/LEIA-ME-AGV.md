@@ -10,7 +10,7 @@ Versão do WaCalls (MIT, de raphaelbat/wacalls-chat) adaptada para consultor do 
 - **Origem do lead:** na primeira mensagem o CRM descobre de onde o cliente veio e põe a etiqueta `Origem: Site`, `Origem: Instagram`, `Origem: Facebook`, `Origem: Meta Ads` ou `Origem: Google`, além de anotar no card do Kanban.
   - Anúncio "Clique para WhatsApp" do Meta: detectado sozinho (o WhatsApp avisa que veio de anúncio).
   - Site e Google: a mensagem pré-preenchida precisa ter a marca `(origem: site)` ou `(origem: google | campanha: nome-da-campanha)`.
-- **Atendente virtual (IA Claude):** responde conversas novas, coleta nome, veículo e ano, uso, cidade/bairro e a maior preocupação, tira dúvidas básicas com a base de conhecimento da AGV e passa para você com um resumo no card do Kanban e a etiqueta `IA: ...`. Só fala da adesão "a partir de"; mensalidade e valores exatos vão na sua cotação. Apresenta-se como "Consultor da Universo AGV Fortaleza", sem nome pessoal (se perguntarem, não nega que é atendimento automático). Emergência: 0800 222 8000 ou app da Universo AGV. Ver "Ligar o atendente IA" abaixo.
+- **Atendente virtual (IA Gemini ou Claude):** responde conversas novas, coleta nome, veículo e ano, uso, cidade/bairro e a maior preocupação, tira dúvidas básicas com a base de conhecimento da AGV e passa para você com um resumo no card do Kanban e a etiqueta `IA: ...`. Só fala da adesão "a partir de"; mensalidade e valores exatos vão na sua cotação. Apresenta-se como "Consultor da Universo AGV Fortaleza", sem nome pessoal (se perguntarem, não nega que é atendimento automático). Emergência: 0800 222 8000 ou app da Universo AGV. Ver "Ligar o atendente IA" abaixo.
 
 ## Instalar (uma vez)
 1. Instale **Git**, **Node.js 20 LTS** e **Go** (go.dev/dl). Feche e abra o PowerShell.
@@ -33,8 +33,10 @@ Versão do WaCalls (MIT, de raphaelbat/wacalls-chat) adaptada para consultor do 
 6. Edite em **Respostas rápidas** os campos entre colchetes, como `[VALOR]`.
 
 ## Ligar o atendente IA
-1. Crie a conta em https://console.anthropic.com com o e-mail universoagv.fortaleza@gmail.com, coloque crédito e gere uma chave de API.
-2. Copie `agv\agv.env.exemplo` para a pasta do CRM com o nome `agv.env` e cole a chave em `ANTHROPIC_API_KEY`.
+1. Escolha a IA em `AGV_IA_PROVEDOR`: `gemini` ou `claude`.
+   - Gemini: gere a chave em https://aistudio.google.com (Get API key), logado com universoagv.fortaleza@gmail.com, e cole em `GEMINI_API_KEY`.
+   - Claude: crie a conta em https://console.anthropic.com com o mesmo e-mail, coloque crédito, gere a chave e cole em `ANTHROPIC_API_KEY`.
+2. O arquivo é `agv.env`, na pasta do CRM (modelo em `agv\agv.env.exemplo`).
 3. Feche e abra o `crm-agv.exe`. A IA passa a responder só conversas **novas** (quem nunca recebeu mensagem sua).
 4. Para mudar o jeito de falar, edite `agv\atendente-ia.md` e reinicie o CRM.
 
