@@ -120,7 +120,7 @@ export const WhitelabelSettingsPage = () => {
   const previewIconColor =
     (isDark ? wl.iconColorDark : wl.iconColorLight) || wl.iconColorLight || wl.iconColorDark || previewPrimary;
   const previewLogo = (isDark ? wl.logoDark : wl.logoLight) || wl.logoLight || wl.logoDark;
-  const previewName = wl.appName || "VozZap";
+  const previewName = wl.appName || "Universo AGV";
   const previewSplash = wl.splash || previewLogo || "/favicon.png";
 
   return (
@@ -159,7 +159,7 @@ export const WhitelabelSettingsPage = () => {
                       id="appName"
                       value={wl.appName || ""}
                       onChange={(e) => setWl({ ...wl, appName: e.target.value })}
-                      placeholder="VozZap Chat"
+                      placeholder="CRM Universo AGV"
                     />
                   </div>
                 </CardContent>
