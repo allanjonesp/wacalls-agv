@@ -1,0 +1,514 @@
+package main
+
+// Atendente virtual com IA (Claude) — Universo AGV.
+//
+// Faz a primeira conversa com quem chega pelo WhatsApp: cumprimenta, coleta
+// os dados do veículo e passa o lead para o consultor. Liga com:
+//
+//	AGV_IA=on
+//	ANTHROPIC_API_KEY=sk-ant-...        (chave da conta da AGV)
+//	AGV_IA_MODELO=claude-opus-5-5       (opcional; ex.: claude-haiku-5-5)
+//	AGV_IA_PROMPT=agv/atendente-ia.md   (opcional; instruções do atendente)
+//	AGV_IA_ESPERA=8                     (opcional; segundos aguardando o
+//	                                     cliente terminar de digitar)
+//
+// Regras de quando a IA fala:
+//   - só conversas 1:1, novas (sem mensagem nossa antes) ou já atendidas
+//     pela IA;
+//   - nunca quando a conexão tem fluxo vinculado ou uma palavra-chave
+//     disparou um fluxo (os fluxos têm prioridade);
+//   - para de vez quando: chama a ferramenta de transferência, um operador
+//     assume o atendimento no CRM, ou alguém responde pelo celular.
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
+	"google.golang.org/protobuf/proto"
+)
+
+const (
+	aiStatusActive  = "active"
+	aiStatusHandoff = "handoff"
+	aiStatusOff     = "off"
+
+	aiDefaultModel      = "claude-opus-5-5"
+	aiDefaultPromptPath = "agv/atendente-ia.md"
+	aiHistoryLimit      = 40
+)
+
+type aiAgent struct {
+	client anthropic.Client
+	model  string
+	prompt string
+	wait   time.Duration
+
+	mu     sync.Mutex
+	timers map[string]*time.Timer
+	sent   map[string]time.Time // ids das mensagens enviadas pela IA
+	busy   map[string]bool
+
+	schemaOnce sync.Once
+}
+
+var (
+	aiAgentOnce     sync.Once
+	aiAgentInstance *aiAgent
+)
+
+// getAIAgent devolve o atendente configurado ou nil quando desligado.
+func getAIAgent() *aiAgent {
+	aiAgentOnce.Do(func() {
+		on := strings.ToLower(strings.TrimSpace(os.Getenv("AGV_IA")))
+		if on != "on" && on != "1" && on != "true" && on != "sim" {
+			return
+		}
+		if strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) == "" {
+			fmt.Fprintln(os.Stderr, "AGV_IA=on mas ANTHROPIC_API_KEY está vazia: atendente IA desligado")
+			return
+		}
+		model := strings.TrimSpace(os.Getenv("AGV_IA_MODELO"))
+		if model == "" {
+			model = aiDefaultModel
+		}
+		path := strings.TrimSpace(os.Getenv("AGV_IA_PROMPT"))
+		if path == "" {
+			path = aiDefaultPromptPath
+		}
+		prompt := defaultAIPrompt
+		if b, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(b)) != "" {
+			prompt = string(b)
+		}
+		wait := 8 * time.Second
+		if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv("AGV_IA_ESPERA"))); err == nil && v >= 0 && v <= 120 {
+			wait = time.Duration(v) * time.Second
+		}
+		aiAgentInstance = &aiAgent{
+			client: anthropic.NewClient(),
+			model:  model,
+			prompt: prompt,
+			wait:   wait,
+			timers: map[string]*time.Timer{},
+			sent:   map[string]time.Time{},
+			busy:   map[string]bool{},
+		}
+	})
+	return aiAgentInstance
+}
+
+// ---- estado por conversa (SQLite) ------------------------------------------
+
+func (a *aiAgent) ensureSchema(db *sql.DB) {
+	a.schemaOnce.Do(func() {
+		_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS ai_agent_chats (
+			session_id TEXT NOT NULL,
+			chat_jid   TEXT NOT NULL,
+			status     TEXT NOT NULL,
+			summary    TEXT NOT NULL DEFAULT '',
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY (session_id, chat_jid)
+		)`)
+	})
+}
+
+func (a *aiAgent) status(ctx context.Context, db *sql.DB, sessionID, jid string) string {
+	a.ensureSchema(db)
+	var st string
+	_ = db.QueryRowContext(ctx, `SELECT status FROM ai_agent_chats WHERE session_id=? AND chat_jid=?`, sessionID, jid).Scan(&st)
+	return st
+}
+
+func (a *aiAgent) setStatus(ctx context.Context, db *sql.DB, sessionID, jid, status, summary string) {
+	a.ensureSchema(db)
+	_, _ = db.ExecContext(ctx, `INSERT INTO ai_agent_chats (session_id, chat_jid, status, summary, updated_at)
+		VALUES (?,?,?,?,?)
+		ON CONFLICT(session_id, chat_jid) DO UPDATE SET status=excluded.status,
+			summary=CASE WHEN excluded.summary='' THEN ai_agent_chats.summary ELSE excluded.summary END,
+			updated_at=excluded.updated_at`,
+		sessionID, jid, status, summary, time.Now().Unix())
+}
+
+func (a *aiAgent) markSent(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.sent[id] = time.Now()
+	for k, t := range a.sent {
+		if time.Since(t) > time.Hour {
+			delete(a.sent, k)
+		}
+	}
+}
+
+func (a *aiAgent) wasSentByAI(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, ok := a.sent[id]
+	return ok
+}
+
+// ---- ganchos chamados pelo fluxo de mensagens --------------------------------
+
+// aiNoteOutbound: mensagem nossa que não foi a IA (ex.: resposta pelo
+// celular) desliga o atendente nessa conversa.
+func (s *Session) aiNoteOutbound(row MessageRow) {
+	a := getAIAgent()
+	if a == nil || s.mgr == nil || s.mgr.messages == nil || !row.FromMe || isGroupChatJID(row.ChatJID) {
+		return
+	}
+	if a.wasSentByAI(row.ID) {
+		return
+	}
+	ctx := s.mgr.appCtx
+	if a.status(ctx, s.mgr.messages.db, s.id, row.ChatJID) == aiStatusActive {
+		a.setStatus(ctx, s.mgr.messages.db, s.id, row.ChatJID, aiStatusOff, "")
+		s.log.Info("atendente IA desligado: resposta humana", "chat", row.ChatJID)
+	}
+}
+
+// aiMaybeHandle decide se a IA atende esta mensagem. Retorna true quando
+// assumiu (o chamador não deve aplicar mais nenhuma regra).
+func (s *Session) aiMaybeHandle(row MessageRow) bool {
+	a := getAIAgent()
+	if a == nil || s.mgr == nil || s.mgr.messages == nil || row.FromMe || s.mode == "cloud" {
+		return false
+	}
+	if isGroupChatJID(row.ChatJID) || !strings.HasSuffix(row.ChatJID, "@s.whatsapp.net") && !strings.HasSuffix(row.ChatJID, "@lid") {
+		return false
+	}
+	ctx := s.mgr.appCtx
+	db := s.mgr.messages.db
+	switch a.status(ctx, db, s.id, row.ChatJID) {
+	case aiStatusHandoff, aiStatusOff:
+		return false
+	case aiStatusActive:
+	default:
+		// Conversa nova? Se já houve mensagem nossa, é cliente antigo: não entra.
+		if had, _ := s.mgr.messages.HasPriorOutbound(ctx, s.id, row.ChatJID, row.Ts); had {
+			return false
+		}
+		a.setStatus(ctx, db, s.id, row.ChatJID, aiStatusActive, "")
+	}
+	key := s.id + "|" + row.ChatJID
+	a.mu.Lock()
+	if t, ok := a.timers[key]; ok {
+		t.Stop()
+	}
+	a.timers[key] = time.AfterFunc(a.wait, func() {
+		a.mu.Lock()
+		delete(a.timers, key)
+		if a.busy[key] {
+			// Ainda respondendo a anterior: tenta de novo em seguida.
+			a.mu.Unlock()
+			time.AfterFunc(3*time.Second, func() { s.aiMaybeHandleRetry(row) })
+			return
+		}
+		a.busy[key] = true
+		a.mu.Unlock()
+		defer func() {
+			a.mu.Lock()
+			delete(a.busy, key)
+			a.mu.Unlock()
+		}()
+		s.aiReply(a, row.ChatJID)
+	})
+	a.mu.Unlock()
+	return true
+}
+
+func (s *Session) aiMaybeHandleRetry(row MessageRow) { s.aiMaybeHandle(row) }
+
+// ---- conversa com o Claude --------------------------------------------------
+
+type aiHandoffInput struct {
+	Motivo        string `json:"motivo"`
+	Nome          string `json:"nome"`
+	Cidade        string `json:"cidade"`
+	Veiculo       string `json:"veiculo"`
+	Ano           string `json:"ano"`
+	UsoAplicativo string `json:"uso_aplicativo"`
+	Resumo        string `json:"resumo"`
+}
+
+func aiTools() []anthropic.BetaToolUnionParam {
+	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+	schema := anthropic.BetaToolInputSchemaParam{
+		Properties: map[string]any{
+			"motivo":         map[string]any{"type": "string", "enum": []string{"qualificado", "pediu_humano", "pediu_valor", "cliente_existente", "outro"}, "description": "Por que está transferindo."},
+			"nome":           str("Nome do cliente, se informado."),
+			"cidade":         str("Cidade, se informada."),
+			"veiculo":        str("Tipo e marca/modelo do veículo, se informado."),
+			"ano":            str("Ano do veículo, se informado."),
+			"uso_aplicativo": str("Se usa o veículo para aplicativo (sim/não/não informado)."),
+			"resumo":         str("Resumo curto da conversa para o consultor, em português."),
+		},
+		Required: []string{"motivo", "resumo"},
+	}
+	tool := anthropic.BetaToolParam{
+		Name:        "transferir_para_consultor",
+		Description: anthropic.String("Passa a conversa para o consultor humano (Allan). Use quando os dados principais foram coletados, quando o cliente pedir valor/cotação, pedir para falar com uma pessoa, já for associado com problema, ou quando você não souber responder. Antes de chamar, escreva ao cliente a mensagem avisando que o consultor vai continuar o atendimento."),
+		InputSchema: schema,
+	}
+	return []anthropic.BetaToolUnionParam{{OfTool: &tool}}
+}
+
+// buildAIMessages transforma o histórico do chat em mensagens para a API.
+func buildAIMessages(rows []MessageRow) []anthropic.BetaMessageParam {
+	var out []anthropic.BetaMessageParam
+	var role string
+	var buf []string
+	flush := func() {
+		if len(buf) == 0 {
+			return
+		}
+		text := strings.Join(buf, "\n")
+		if role == "assistant" {
+			out = append(out, anthropic.BetaMessageParam{OfAssistant: &anthropic.BetaAssistantMessageParam{Content: []anthropic.BetaContentBlockParamUnion{anthropic.NewBetaTextBlock(text)}}})
+		} else {
+			out = append(out, anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(text)))
+		}
+		buf = nil
+	}
+	for _, m := range rows {
+		if m.Deleted {
+			continue
+		}
+		r := "user"
+		if m.FromMe {
+			r = "assistant"
+		}
+		if len(out) == 0 && len(buf) == 0 && r == "assistant" {
+			continue // a conversa precisa começar pelo cliente
+		}
+		body := strings.TrimSpace(m.Body)
+		if m.Kind != "text" && m.Kind != "" {
+			label := map[string]string{"image": "uma imagem", "video": "um vídeo", "audio": "um áudio", "document": "um documento", "sticker": "uma figurinha"}[m.Kind]
+			if label == "" {
+				label = "uma mensagem que não é texto"
+			}
+			note := "[enviou " + label + "]"
+			if body != "" && body != m.Kind {
+				note += " " + body
+			}
+			body = note
+		}
+		if body == "" {
+			continue
+		}
+		if r != role {
+			flush()
+			role = r
+		}
+		buf = append(buf, body)
+	}
+	flush()
+	return out
+}
+
+func (s *Session) aiReply(a *aiAgent, chatJID string) {
+	ctx, cancel := context.WithTimeout(s.mgr.appCtx, 90*time.Second)
+	defer cancel()
+	db := s.mgr.messages.db
+	if a.status(ctx, db, s.id, chatJID) != aiStatusActive {
+		return
+	}
+	// Operador assumiu enquanto esperávamos? Para.
+	if s.mgr.chatMeta != nil {
+		if meta, ok, _ := s.mgr.chatMeta.Get(ctx, s.id, chatJID); ok && meta.Status == ChatStatusOpen && meta.AssignedUserID != "" {
+			a.setStatus(ctx, db, s.id, chatJID, aiStatusOff, "")
+			return
+		}
+	}
+	rows, err := s.mgr.messages.ListMessages(ctx, s.id, chatJID, aiHistoryLimit, 0)
+	if err != nil || len(rows) == 0 {
+		return
+	}
+	for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
+		rows[i], rows[j] = rows[j], rows[i]
+	}
+	if rows[len(rows)-1].FromMe {
+		return // última mensagem já é nossa
+	}
+	msgs := buildAIMessages(rows)
+	if len(msgs) == 0 {
+		return
+	}
+	system := a.prompt + "\n\nData e hora atuais (Fortaleza): " + time.Now().In(fortalezaTZ()).Format("02/01/2006 15:04")
+	params := anthropic.BetaMessageNewParams{
+		Model:     anthropic.Model(a.model),
+		MaxTokens: 4000,
+		System:    []anthropic.BetaTextBlockParam{{Text: a.prompt, CacheControl: anthropic.NewBetaCacheControlEphemeralParam()}, {Text: system[len(a.prompt):]}},
+		Messages:  msgs,
+		Tools:     aiTools(),
+		OutputConfig: anthropic.BetaOutputConfigParam{
+			Effort: anthropic.BetaOutputConfigEffortLow,
+		},
+	}
+	if aiModelSupportsFallbacks(a.model) {
+		params.Betas = []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01}
+		params.Fallbacks = anthropic.BetaFallbacksParamOfDefault()
+	}
+	resp, err := a.client.Beta.Messages.New(ctx, params)
+	if err != nil {
+		s.log.Warn("atendente IA: erro na API", "chat", chatJID, "err", err)
+		return
+	}
+	if resp.StopReason == anthropic.BetaStopReasonRefusal {
+		s.log.Warn("atendente IA: recusa", "chat", chatJID)
+		s.aiHandoff(ctx, a, chatJID, aiHandoffInput{Motivo: "outro", Resumo: "A IA não conseguiu responder esta conversa."})
+		return
+	}
+	var texts []string
+	var handoff *aiHandoffInput
+	for _, block := range resp.Content {
+		switch b := block.AsAny().(type) {
+		case anthropic.BetaTextBlock:
+			if t := strings.TrimSpace(b.Text); t != "" {
+				texts = append(texts, t)
+			}
+		case anthropic.BetaToolUseBlock:
+			if b.Name == "transferir_para_consultor" {
+				var in aiHandoffInput
+				raw, _ := json.Marshal(b.Input)
+				_ = json.Unmarshal(raw, &in)
+				handoff = &in
+			}
+		}
+	}
+	if len(texts) > 0 {
+		s.aiSendText(ctx, a, chatJID, strings.Join(texts, "\n\n"))
+	}
+	if handoff != nil {
+		s.aiHandoff(ctx, a, chatJID, *handoff)
+	}
+}
+
+func aiModelSupportsFallbacks(model string) bool {
+	switch model {
+	case "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-fable-5-2":
+		return true
+	}
+	return false
+}
+
+func fortalezaTZ() *time.Location {
+	if loc, err := time.LoadLocation("America/Fortaleza"); err == nil {
+		return loc
+	}
+	return time.FixedZone("BRT", -3*3600)
+}
+
+func (s *Session) aiSendText(ctx context.Context, a *aiAgent, chatJID, text string) {
+	if s.client == nil || s.client.Store == nil || s.client.Store.ID == nil {
+		return
+	}
+	jid, err := types.ParseJID(chatJID)
+	if err != nil {
+		return
+	}
+	resp, err := s.client.SendMessage(ctx, jid, &waE2E.Message{Conversation: proto.String(text)})
+	if err != nil {
+		s.log.Warn("atendente IA: falha ao enviar", "chat", chatJID, "err", err)
+		return
+	}
+	a.markSent(resp.ID)
+	row := MessageRow{
+		ID: resp.ID, SessionID: s.id, ChatJID: chatJID, SenderJID: s.client.Store.ID.ToNonAD().String(),
+		FromMe: true, Ts: resp.Timestamp.UnixMilli(), Kind: "text", Body: text, SenderName: "Atendente IA",
+	}
+	if row.Ts == 0 {
+		row.Ts = time.Now().UnixMilli()
+	}
+	_ = s.mgr.messages.Insert(ctx, row)
+	if s.mgr.broker != nil {
+		s.mgr.broker.emitMessage(row)
+	}
+}
+
+// aiHandoff encerra a IA na conversa, etiqueta e anota o resumo no card.
+func (s *Session) aiHandoff(ctx context.Context, a *aiAgent, chatJID string, in aiHandoffInput) {
+	var lines []string
+	add := func(label, v string) {
+		if v = strings.TrimSpace(v); v != "" {
+			lines = append(lines, label+": "+v)
+		}
+	}
+	add("Nome", in.Nome)
+	add("Cidade", in.Cidade)
+	add("Veículo", in.Veiculo)
+	add("Ano", in.Ano)
+	add("Aplicativo", in.UsoAplicativo)
+	add("Resumo", in.Resumo)
+	summary := "Triagem IA (" + aiMotivoLabel(in.Motivo) + ")\n" + strings.Join(lines, "\n")
+	a.setStatus(ctx, s.mgr.messages.db, s.id, chatJID, aiStatusHandoff, summary)
+	s.log.Info("atendente IA: transferido", "chat", chatJID, "motivo", in.Motivo)
+	if s.mgr.tags != nil {
+		if tag, err := s.mgr.tags.FindOrCreateByName(ctx, "IA: "+aiMotivoLabel(in.Motivo), "#f97316"); err == nil {
+			_ = s.mgr.tags.AttachToChat(ctx, s.id, chatJID, tag.ID, "")
+		}
+	}
+	if s.mgr.kanban != nil {
+		cards, _ := s.mgr.kanban.CardsByChat(ctx, s.id, chatJID)
+		for _, c := range cards {
+			desc := strings.TrimSpace(c.Description)
+			if desc != "" {
+				desc += "\n\n"
+			}
+			desc += summary
+			upd := cardUpdate{Description: &desc}
+			if in.Nome != "" && (c.Title == "" || strings.Contains(c.Title, "@") || strings.HasPrefix(c.Title, "+") || isDigits(c.Title)) {
+				title := in.Nome
+				upd.Title = &title
+			}
+			_ = s.mgr.kanban.UpdateCard(ctx, c.ID, upd)
+		}
+	}
+}
+
+func aiMotivoLabel(m string) string {
+	switch m {
+	case "qualificado":
+		return "qualificado"
+	case "pediu_humano":
+		return "pediu atendente"
+	case "pediu_valor":
+		return "pediu cotação"
+	case "cliente_existente":
+		return "já é associado"
+	}
+	return "transferido"
+}
+
+func isDigits(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if (r < '0' || r > '9') && r != ' ' && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// defaultAIPrompt é usado quando agv/atendente-ia.md não existe.
+const defaultAIPrompt = `Você é o atendente virtual do Allan, consultor de proteção veicular da AGV em Fortaleza, no WhatsApp. Fale em português do Brasil, de forma simpática, curta e natural, como uma pessoa no WhatsApp: mensagens de 1 a 3 frases, sem listas longas, sem markdown. Diga que é o assistente virtual do Allan na primeira mensagem.
+
+Objetivo: entender o que a pessoa precisa e coletar, uma pergunta por vez: nome, cidade, tipo de veículo (carro, moto, utilitário, caminhão), marca e modelo, ano, e se usa para aplicativo. Depois transfira para o consultor com a ferramenta transferir_para_consultor.
+
+Regras:
+- Nunca informe preços, valores, descontos ou condições de pagamento, e nunca prometa cobertura. Se perguntarem, diga que o Allan prepara a cotação personalizada e transfira.
+- Não invente informações sobre a AGV. Se não souber, diga que o Allan vai explicar e transfira.
+- Se a pessoa pedir para falar com uma pessoa, transfira na hora.
+- Se já for associado com sinistro, roubo ou pane, passe o telefone da Assistência 24h AGV, 0800-222-8000, e transfira.
+- Antes de chamar a ferramenta, escreva ao cliente avisando que o Allan vai continuar o atendimento em breve.`

@@ -65,6 +65,9 @@ func (s *Session) handleWAMessage(evt *events.Message) {
 		s.log.Warn("persist message failed", "err", err)
 		return
 	}
+	if row.FromMe {
+		s.aiNoteOutbound(row)
+	}
 	if !row.FromMe && onInboundMessage != nil {
 		onInboundMessage(s.id, row.ChatJID)
 	}
@@ -384,6 +387,11 @@ func (s *Session) routeMessageToFlow(row MessageRow) {
 	if keywordFlowID != "" {
 		slog.Info("flow routing: keyword match", "session", s.id, "chat", row.ChatJID, "flow", keywordFlowID)
 		s.mgr.flowExec.StartForMessage(s.mgr.appCtx, s.id, ownerID, keywordFlowID, row)
+		return
+	}
+	// Atendente IA (AGV_IA=on): atende conversas novas quando não há fluxo
+	// vinculado à conexão nem palavra-chave. Ver aiagent.go.
+	if flowID == "" && s.aiMaybeHandle(row) {
 		return
 	}
 	// "Operator already replied" gate: skip the bot only when there is

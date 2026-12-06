@@ -7,6 +7,11 @@ Versão do WaCalls (MIT, de raphaelbat/wacalls-chat) adaptada para consultor do 
 - **Mensagem ao conectar o número:** texto curto do CRM AGV, sem propaganda.
 - **`agv/seed-agv.ps1`:** cria etiquetas (Carro, Moto, Indicação, Lead quente...) e respostas rápidas (`/oi`, `/cotacao`, `/vistoria`, `/docs`, `/carencia`, `/assist`, `/bemvindo`, `/follow`, `/indica`).
 
+- **Origem do lead:** na primeira mensagem o CRM descobre de onde o cliente veio e põe a etiqueta `Origem: Site`, `Origem: Instagram`, `Origem: Facebook`, `Origem: Meta Ads` ou `Origem: Google`, além de anotar no card do Kanban.
+  - Anúncio "Clique para WhatsApp" do Meta: detectado sozinho (o WhatsApp avisa que veio de anúncio).
+  - Site e Google: a mensagem pré-preenchida precisa ter a marca `(origem: site)` ou `(origem: google | campanha: nome-da-campanha)`.
+- **Atendente virtual (IA Claude):** responde conversas novas, coleta nome, cidade, veículo, ano e uso para aplicativo, e passa para você com um resumo no card do Kanban e a etiqueta `IA: ...`. Não informa preço. Ver "Ligar o atendente IA" abaixo.
+
 ## Instalar (uma vez)
 1. Instale **Git**, **Node.js 20 LTS** e **Go** (go.dev/dl). Feche e abra o PowerShell.
 2. Baixe o projeto e instale:
@@ -26,6 +31,19 @@ Versão do WaCalls (MIT, de raphaelbat/wacalls-chat) adaptada para consultor do 
    powershell -ExecutionPolicy Bypass -File C:\crm-agv\agv\seed-agv.ps1 -Email SEU@EMAIL -Senha UMA_SENHA_FORTE
    ```
 6. Edite em **Respostas rápidas** os campos entre colchetes, como `[VALOR]`.
+
+## Ligar o atendente IA
+1. Crie a conta em https://console.anthropic.com com o e-mail universoagv.fortaleza@gmail.com, coloque crédito e gere uma chave de API.
+2. Copie `agv\agv.env.exemplo` para a pasta do CRM com o nome `agv.env` e cole a chave em `ANTHROPIC_API_KEY`.
+3. Feche e abra o `crm-agv.exe`. A IA passa a responder só conversas **novas** (quem nunca recebeu mensagem sua).
+4. Para mudar o jeito de falar, edite `agv\atendente-ia.md` e reinicie o CRM.
+
+Quando a IA para numa conversa:
+- ela mesma transfere (dados coletados, pedido de valor, pedido de falar com pessoa, associado com problema);
+- você clica em **Atender** no CRM ou responde pelo CRM;
+- você responde pelo celular.
+
+Se a conexão tiver um **fluxo vinculado** ou uma **palavra-chave** disparar um fluxo, o fluxo tem prioridade e a IA não entra.
 
 ## Dia a dia
 - O PC precisa ficar ligado e o `crm-agv.exe` aberto para receber mensagens.
