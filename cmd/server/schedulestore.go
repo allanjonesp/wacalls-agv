@@ -24,6 +24,8 @@ type scheduledMessageRow struct {
 	TenantID  string `json:"tenantId,omitempty"`
 	CreatedAt int64  `json:"createdAt"`
 	SentAt    int64  `json:"sentAt,omitempty"`
+	// Source marca quem agendou: "" (pessoa) ou "agv:<etapa>" (fluxo AGV).
+	Source string `json:"source,omitempty"`
 }
 
 type scheduleStore struct{ db *sql.DB }
@@ -47,6 +49,7 @@ func newScheduleStore(ctx context.Context, db *sql.DB) (*scheduleStore, error) {
 	)`); err != nil {
 		return nil, err
 	}
+	_, _ = db.ExecContext(ctx, `ALTER TABLE scheduled_messages ADD COLUMN source TEXT NOT NULL DEFAULT ''`)
 	_, _ = db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_sched_due ON scheduled_messages (status, run_at)`)
 	_, _ = db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_sched_chat ON scheduled_messages (session_id, chat_jid, status)`)
 	return &scheduleStore{db: db}, nil
@@ -70,9 +73,9 @@ func (s *scheduleStore) Create(ctx context.Context, in scheduledMessageRow) (sch
 	in.Status = "pending"
 	in.CreatedAt = time.Now().UnixMilli()
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO scheduled_messages
-		(id, session_id, chat_jid, text, run_at, kind, status, error, owner_id, tenant_id, created_at, sent_at)
-		VALUES (?,?,?,?,?,?,?,'',?,?,?,0)`,
-		in.ID, in.SessionID, in.ChatJID, in.Text, in.RunAt, in.Kind, in.Status, in.OwnerID, in.TenantID, in.CreatedAt); err != nil {
+		(id, session_id, chat_jid, text, run_at, kind, status, error, owner_id, tenant_id, created_at, sent_at, source)
+		VALUES (?,?,?,?,?,?,?,'',?,?,?,0,?)`,
+		in.ID, in.SessionID, in.ChatJID, in.Text, in.RunAt, in.Kind, in.Status, in.OwnerID, in.TenantID, in.CreatedAt, in.Source); err != nil {
 		return scheduledMessageRow{}, err
 	}
 	return in, nil
@@ -83,7 +86,7 @@ func (s *scheduleStore) scan(rows *sql.Rows) ([]scheduledMessageRow, error) {
 	out := []scheduledMessageRow{}
 	for rows.Next() {
 		var r scheduledMessageRow
-		if err := rows.Scan(&r.ID, &r.SessionID, &r.ChatJID, &r.Text, &r.RunAt, &r.Kind, &r.Status, &r.Error, &r.OwnerID, &r.TenantID, &r.CreatedAt, &r.SentAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.SessionID, &r.ChatJID, &r.Text, &r.RunAt, &r.Kind, &r.Status, &r.Error, &r.OwnerID, &r.TenantID, &r.CreatedAt, &r.SentAt, &r.Source); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -91,7 +94,7 @@ func (s *scheduleStore) scan(rows *sql.Rows) ([]scheduledMessageRow, error) {
 	return out, rows.Err()
 }
 
-const schedCols = `id, session_id, chat_jid, text, run_at, kind, status, error, owner_id, tenant_id, created_at, sent_at`
+const schedCols = `id, session_id, chat_jid, text, run_at, kind, status, error, owner_id, tenant_id, created_at, sent_at, COALESCE(source,'')`
 
 // List returns agendamentos for a session, optionally filtered by chat.
 func (s *scheduleStore) List(ctx context.Context, sessionID, chatJID string, includeDone bool) ([]scheduledMessageRow, error) {
@@ -162,5 +165,14 @@ func (s *scheduleStore) Cancel(ctx context.Context, id string) error {
 func (s *scheduleStore) CancelFollowups(ctx context.Context, sessionID, chatJID string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE scheduled_messages SET status = 'cancelled'
 		WHERE session_id = ? AND chat_jid = ? AND kind = 'followup' AND status = 'pending'`, sessionID, chatJID)
+	return err
+}
+
+// CancelSource cancela os agendamentos pendentes de uma conversa cuja origem
+// começa com prefix (ex.: "agv:" cancela todo o fluxo AGV daquela conversa).
+func (s *scheduleStore) CancelSource(ctx context.Context, sessionID, chatJID, prefix string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE scheduled_messages SET status = 'cancelled'
+		WHERE session_id = ? AND chat_jid = ? AND status = 'pending' AND source LIKE ?`,
+		sessionID, chatJID, prefix+"%")
 	return err
 }

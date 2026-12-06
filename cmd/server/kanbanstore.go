@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -52,6 +53,13 @@ type kanbanCard struct {
 	DueAt       int64  `json:"dueAt,omitempty"`
 	CreatedAt   int64  `json:"createdAt"`
 	UpdatedAt   int64  `json:"updatedAt"`
+	// Campos do funil AGV (veículo, placa, valores, vistoria...). Mapa livre
+	// gravado como JSON; as chaves usadas pela tela estão em agvCardFieldKeys.
+	Fields map[string]string `json:"fields"`
+	// LostReason guarda o motivo escolhido ao mover para uma etapa "lost".
+	LostReason string `json:"lostReason,omitempty"`
+	// StageAt é quando o cartão entrou na etapa atual (base do SLA).
+	StageAt int64 `json:"stageAt,omitempty"`
 }
 
 // kanbanAutomation is a tiny rule: when an external event happens for a
@@ -69,7 +77,38 @@ type kanbanAutomation struct {
 	CreatedAt     int64  `json:"createdAt"`
 }
 
-type kanbanStore struct{ db *sql.DB }
+type kanbanStore struct {
+	db *sql.DB
+	// OnStageChange é chamado (em goroutine) quando um cartão muda de etapa.
+	// from é a etapa anterior ("" quando o cartão acabou de ser criado).
+	OnStageChange func(card kanbanCard, from string)
+}
+
+const kanbanCardCols = `id,board_id,column_id,title,description,color,position,session_id,chat_jid,assignee_id,due_at,created_at,updated_at,
+		COALESCE(fields,'{}'),COALESCE(lost_reason,''),COALESCE(stage_at,0)`
+
+func scanKanbanCard(sc rowScanner) (kanbanCard, error) {
+	var c kanbanCard
+	var fields string
+	if err := sc.Scan(&c.ID, &c.BoardID, &c.ColumnID, &c.Title, &c.Description, &c.Color, &c.Position,
+		&c.SessionID, &c.ChatJID, &c.AssigneeID, &c.DueAt, &c.CreatedAt, &c.UpdatedAt,
+		&fields, &c.LostReason, &c.StageAt); err != nil {
+		return kanbanCard{}, err
+	}
+	c.Fields = map[string]string{}
+	_ = json.Unmarshal([]byte(fields), &c.Fields)
+	if c.StageAt == 0 {
+		c.StageAt = c.UpdatedAt
+	}
+	return c, nil
+}
+
+func (s *kanbanStore) fireStageChange(c kanbanCard, from string) {
+	if s.OnStageChange == nil || c.ColumnID == from {
+		return
+	}
+	go s.OnStageChange(c, from)
+}
 
 var ErrKanbanNotFound = errors.New("kanban entity not found")
 
@@ -128,6 +167,10 @@ func newKanbanStore(ctx context.Context, db *sql.DB) (*kanbanStore, error) {
 	// Best-effort additive migration: add stage_type to existing installs.
 	_, _ = db.ExecContext(ctx, `ALTER TABLE kanban_columns ADD COLUMN stage_type TEXT NOT NULL DEFAULT 'open'`)
 	_, _ = db.ExecContext(ctx, `ALTER TABLE kanban_columns ADD COLUMN sla_hours INTEGER NOT NULL DEFAULT 0`)
+	// Funil AGV: campos do veículo, motivo de perda e entrada na etapa.
+	_, _ = db.ExecContext(ctx, `ALTER TABLE kanban_cards ADD COLUMN fields TEXT NOT NULL DEFAULT '{}'`)
+	_, _ = db.ExecContext(ctx, `ALTER TABLE kanban_cards ADD COLUMN lost_reason TEXT NOT NULL DEFAULT ''`)
+	_, _ = db.ExecContext(ctx, `ALTER TABLE kanban_cards ADD COLUMN stage_at INTEGER NOT NULL DEFAULT 0`)
 
 	// Limpeza dos cartoes que a versao anterior duplicou: a mesma conversa
 	// entrava varias vezes no mesmo quadro. Fica o mais recente (que e o que o
@@ -345,7 +388,7 @@ func (s *kanbanStore) DeleteColumn(ctx context.Context, id string) error {
 
 func (s *kanbanStore) ListCards(ctx context.Context, boardID string) ([]kanbanCard, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id,board_id,column_id,title,description,color,position,session_id,chat_jid,assignee_id,due_at,created_at,updated_at
+		`SELECT `+kanbanCardCols+`
 		 FROM kanban_cards WHERE board_id = ? ORDER BY position ASC, created_at ASC`, boardID)
 	if err != nil {
 		return nil, err
@@ -353,9 +396,8 @@ func (s *kanbanStore) ListCards(ctx context.Context, boardID string) ([]kanbanCa
 	defer rows.Close()
 	out := []kanbanCard{}
 	for rows.Next() {
-		var c kanbanCard
-		if err := rows.Scan(&c.ID, &c.BoardID, &c.ColumnID, &c.Title, &c.Description, &c.Color, &c.Position,
-			&c.SessionID, &c.ChatJID, &c.AssigneeID, &c.DueAt, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		c, err := scanKanbanCard(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -365,7 +407,7 @@ func (s *kanbanStore) ListCards(ctx context.Context, boardID string) ([]kanbanCa
 
 func (s *kanbanStore) CardsByChat(ctx context.Context, sessionID, chatJID string) ([]kanbanCard, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id,board_id,column_id,title,description,color,position,session_id,chat_jid,assignee_id,due_at,created_at,updated_at
+		`SELECT `+kanbanCardCols+`
 		 FROM kanban_cards WHERE session_id = ? AND chat_jid = ? ORDER BY updated_at DESC`,
 		sessionID, chatJID)
 	if err != nil {
@@ -374,9 +416,8 @@ func (s *kanbanStore) CardsByChat(ctx context.Context, sessionID, chatJID string
 	defer rows.Close()
 	out := []kanbanCard{}
 	for rows.Next() {
-		var c kanbanCard
-		if err := rows.Scan(&c.ID, &c.BoardID, &c.ColumnID, &c.Title, &c.Description, &c.Color, &c.Position,
-			&c.SessionID, &c.ChatJID, &c.AssigneeID, &c.DueAt, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		c, err := scanKanbanCard(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -388,6 +429,7 @@ type cardCreate struct {
 	BoardID, ColumnID, Title, Description, Color string
 	SessionID, ChatJID, AssigneeID               string
 	DueAt                                        int64
+	Fields                                       map[string]string
 }
 
 // CardByChatOnBoard acha o cartao que ja representa esta conversa neste quadro.
@@ -398,14 +440,13 @@ func (s *kanbanStore) CardByChatOnBoard(ctx context.Context, boardID, sessionID,
 		return kanbanCard{}, false
 	}
 	row := s.db.QueryRowContext(ctx,
-		`SELECT id,board_id,column_id,title,description,color,position,session_id,chat_jid,assignee_id,due_at,created_at,updated_at
+		`SELECT `+kanbanCardCols+`
 		   FROM kanban_cards
 		  WHERE board_id = ? AND chat_jid = ? AND (session_id = ? OR ? = '' OR session_id = '')
 		  ORDER BY updated_at DESC LIMIT 1`,
 		boardID, chatJID, sessionID, sessionID)
-	var c kanbanCard
-	if err := row.Scan(&c.ID, &c.BoardID, &c.ColumnID, &c.Title, &c.Description, &c.Color, &c.Position,
-		&c.SessionID, &c.ChatJID, &c.AssigneeID, &c.DueAt, &c.CreatedAt, &c.UpdatedAt); err != nil {
+	c, err := scanKanbanCard(row)
+	if err != nil {
 		return kanbanCard{}, false
 	}
 	return c, true
@@ -432,25 +473,26 @@ func (s *kanbanStore) CreateCard(ctx context.Context, in cardCreate) (kanbanCard
 		ID: newID(), BoardID: in.BoardID, ColumnID: in.ColumnID,
 		Title: in.Title, Description: in.Description, Color: in.Color, Position: pos,
 		SessionID: in.SessionID, ChatJID: in.ChatJID, AssigneeID: in.AssigneeID, DueAt: in.DueAt,
-		CreatedAt: now, UpdatedAt: now,
+		CreatedAt: now, UpdatedAt: now, StageAt: now, Fields: cleanCardFields(in.Fields),
 	}
+	fieldsJSON, _ := json.Marshal(c.Fields)
 	if _, err := s.db.ExecContext(ctx,
-		`INSERT INTO kanban_cards (id,board_id,column_id,title,description,color,position,session_id,chat_jid,assignee_id,due_at,created_at,updated_at)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		`INSERT INTO kanban_cards (id,board_id,column_id,title,description,color,position,session_id,chat_jid,assignee_id,due_at,created_at,updated_at,fields,stage_at)
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		c.ID, c.BoardID, c.ColumnID, c.Title, c.Description, c.Color, c.Position,
-		c.SessionID, c.ChatJID, c.AssigneeID, c.DueAt, c.CreatedAt, c.UpdatedAt); err != nil {
+		c.SessionID, c.ChatJID, c.AssigneeID, c.DueAt, c.CreatedAt, c.UpdatedAt, string(fieldsJSON), c.StageAt); err != nil {
 		return kanbanCard{}, err
 	}
+	s.fireStageChange(c, "")
 	return c, nil
 }
 
 func (s *kanbanStore) GetCard(ctx context.Context, id string) (kanbanCard, error) {
 	row := s.db.QueryRowContext(ctx,
-		`SELECT id,board_id,column_id,title,description,color,position,session_id,chat_jid,assignee_id,due_at,created_at,updated_at
+		`SELECT `+kanbanCardCols+`
 		 FROM kanban_cards WHERE id = ?`, id)
-	var c kanbanCard
-	if err := row.Scan(&c.ID, &c.BoardID, &c.ColumnID, &c.Title, &c.Description, &c.Color, &c.Position,
-		&c.SessionID, &c.ChatJID, &c.AssigneeID, &c.DueAt, &c.CreatedAt, &c.UpdatedAt); err != nil {
+	c, err := scanKanbanCard(row)
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return kanbanCard{}, ErrKanbanNotFound
 		}
@@ -464,6 +506,10 @@ type cardUpdate struct {
 	Title, Description, Color      *string
 	AssigneeID, ChatJID, SessionID *string
 	DueAt                          *int64
+	// Fields substitui o mapa inteiro; MergeFields só preenche chaves vazias.
+	Fields      map[string]string
+	MergeFields map[string]string
+	LostReason  *string
 }
 
 func (s *kanbanStore) UpdateCard(ctx context.Context, id string, u cardUpdate) error {
@@ -497,6 +543,28 @@ func (s *kanbanStore) UpdateCard(ctx context.Context, id string, u cardUpdate) e
 		sets = append(sets, "due_at = ?")
 		args = append(args, *u.DueAt)
 	}
+	if u.LostReason != nil {
+		sets = append(sets, "lost_reason = ?")
+		args = append(args, strings.TrimSpace(*u.LostReason))
+	}
+	if u.Fields != nil || u.MergeFields != nil {
+		cur, err := s.GetCard(ctx, id)
+		if err != nil {
+			return err
+		}
+		next := cur.Fields
+		if u.Fields != nil {
+			next = cleanCardFields(u.Fields)
+		}
+		for k, v := range cleanCardFields(u.MergeFields) {
+			if strings.TrimSpace(next[k]) == "" {
+				next[k] = v
+			}
+		}
+		b, _ := json.Marshal(next)
+		sets = append(sets, "fields = ?")
+		args = append(args, string(b))
+	}
 	args = append(args, id)
 	q := "UPDATE kanban_cards SET " + strings.Join(sets, ", ") + " WHERE id = ?"
 	res, err := s.db.ExecContext(ctx, q, args...)
@@ -512,6 +580,10 @@ func (s *kanbanStore) UpdateCard(ctx context.Context, id string, u cardUpdate) e
 // MoveCard relocates a card to (columnID, position). Other cards in the target
 // column are shifted so positions remain contiguous and unique-ish for ordering.
 func (s *kanbanStore) MoveCard(ctx context.Context, id, columnID string, position int) error {
+	before, err := s.GetCard(ctx, id)
+	if err != nil {
+		return err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -522,16 +594,41 @@ func (s *kanbanStore) MoveCard(ctx context.Context, id, columnID string, positio
 		columnID, position); err != nil {
 		return err
 	}
+	now := time.Now().Unix()
 	res, err := tx.ExecContext(ctx,
-		`UPDATE kanban_cards SET column_id = ?, position = ?, updated_at = ? WHERE id = ?`,
-		columnID, position, time.Now().Unix(), id)
+		`UPDATE kanban_cards SET column_id = ?, position = ?, updated_at = ?,
+		        stage_at = CASE WHEN column_id <> ? THEN ? ELSE stage_at END
+		  WHERE id = ?`,
+		columnID, position, now, columnID, now, id)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrKanbanNotFound
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if before.ColumnID != columnID {
+		after := before
+		after.ColumnID, after.Position, after.UpdatedAt, after.StageAt = columnID, position, now, now
+		s.fireStageChange(after, before.ColumnID)
+	}
+	return nil
+}
+
+// cleanCardFields tira espaços e chaves vazias; nunca devolve nil.
+func cleanCardFields(in map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range in {
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		if k == "" || v == "" || len(k) > 40 || len(v) > 500 {
+			continue
+		}
+		out[k] = v
+	}
+	return out
 }
 
 func (s *kanbanStore) DeleteCard(ctx context.Context, id string) error {

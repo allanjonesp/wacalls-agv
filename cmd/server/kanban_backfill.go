@@ -48,6 +48,12 @@ func (s *server) backfillKanbanCards(ctx context.Context, boardID string, column
 	if progressCol == "" {
 		progressCol = waitingCol
 	}
+	// Funil de vendas de verdade (mais de 2 etapas abertas, como o funil AGV):
+	// a 2ª etapa é "Cotação enviada", não "em atendimento", e a etapa "won" é
+	// cliente ativo, não conversa encerrada. Nesses quadros só criamos o card
+	// do lead novo na 1ª etapa e nunca movemos sozinhos: quem move é o
+	// consultor, e cada movimento dispara as automações do fluxo AGV.
+	salesFunnel := openSeen > 2
 	if waitingCol == "" {
 		// Board has no "open" stage; nothing reasonable to seed.
 		return
@@ -83,6 +89,9 @@ func (s *server) backfillKanbanCards(ctx context.Context, boardID string, column
 			var targetCol string
 			switch meta.Status {
 			case ChatStatusClosed:
+				if salesFunnel {
+					continue
+				}
 				if wonCol == "" {
 					// No "won" stage on this board; leave whatever card is
 					// already there alone and skip creation.
@@ -92,6 +101,9 @@ func (s *server) backfillKanbanCards(ctx context.Context, boardID string, column
 				}
 			case ChatStatusOpen:
 				targetCol = progressCol
+				if salesFunnel {
+					targetCol = waitingCol
+				}
 			case ChatStatusGroup:
 				continue
 			default:
@@ -112,7 +124,7 @@ func (s *server) backfillKanbanCards(ctx context.Context, boardID string, column
 				}
 			}
 			if current != nil {
-				if targetCol != "" && current.ColumnID != targetCol {
+				if !salesFunnel && targetCol != "" && current.ColumnID != targetCol {
 					managed := current.ColumnID == waitingCol ||
 						current.ColumnID == progressCol ||
 						current.ColumnID == wonCol

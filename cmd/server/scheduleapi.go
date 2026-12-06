@@ -110,6 +110,13 @@ func (s *server) runDueSchedules(ctx context.Context) {
 		return
 	}
 	for _, row := range rows {
+		// Mensagem automática do fluxo AGV atrasada (PC estava desligado):
+		// não manda fora de hora nem várias de uma vez; só cancela.
+		if strings.HasPrefix(row.Source, "agv:") && time.Now().UnixMilli()-row.RunAt > agvLateLimit.Milliseconds() {
+			_ = s.schedules.Cancel(ctx, row.ID)
+			s.log.Info("fluxo AGV: mensagem atrasada cancelada", "id", row.ID, "source", row.Source)
+			continue
+		}
 		if err := s.sendScheduled(ctx, row); err != nil {
 			s.log.Warn("scheduled send failed", "id", row.ID, "err", err)
 			_ = s.schedules.MarkFailed(ctx, row.ID, err.Error())

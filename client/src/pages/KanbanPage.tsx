@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
-import { Plus, Trash2, MessageSquare, Loader2, Timer, AlertTriangle, Save } from "lucide-react";
+import { Plus, Trash2, MessageSquare, Loader2, Timer, AlertTriangle, Save, Car, CalendarClock, Ban } from "lucide-react";
 import {
   DndContext,
   PointerSensor,
@@ -53,6 +53,8 @@ import type {
 } from "@/types/kanban";
 import { useChats } from "@/stores/chats";
 import { cn } from "@/lib/utils";
+import { AgvCardDialog } from "@/components/domain/kanban/AgvCardDialog";
+import { fmtMoney, fmtVistoria, parseMoney } from "@/components/domain/kanban/agv";
 
 const DEFAULT_COLORS = ["#4E93FF", "#22c55e", "#f59e0b", "#ef4444", "#a855f7", "#0ea5e9"];
 
@@ -61,7 +63,7 @@ type BoardTemplateKey = "agv" | "atendimento" | "vendas" | "suporte";
 type BoardTemplate = {
   label: string;
   color: string;
-  cols: { name: string; color: string; type: "open" | "won" | "lost" }[];
+  cols: { name: string; color: string; type: "open" | "won" | "lost"; sla?: number }[];
 };
 
 // ---- SLA helpers -----------------------------------------------------
@@ -70,7 +72,8 @@ type BoardTemplate = {
 const HOUR_MS = 3600_000;
 
 const cardAgeMs = (card: KanbanCard) => {
-  const ts = (card.updatedAt || card.createdAt || 0) * 1000;
+  // stageAt = quando entrou na etapa; editar a ficha não zera o SLA.
+  const ts = (card.stageAt || card.updatedAt || card.createdAt || 0) * 1000;
   return ts > 0 ? Date.now() - ts : 0;
 };
 
@@ -96,6 +99,7 @@ function SortableCard({
   slaHours,
   onOpen,
   onDelete,
+  onEdit,
 }: {
   card: KanbanCard;
   avatarUrl?: string;
@@ -103,6 +107,7 @@ function SortableCard({
   slaHours?: number;
   onOpen: (c: KanbanCard) => void;
   onDelete: (c: KanbanCard) => void;
+  onEdit: (c: KanbanCard) => void;
 }) {
   const { t } = useTranslation();
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -117,12 +122,16 @@ function SortableCard({
   const displayName = contactName || card.title;
   const initials = (displayName || "??").slice(0, 2).toUpperCase();
   const sla = slaState(card, slaHours);
+  const f = card.fields ?? {};
+  const veiculo = [f.veiculo, f.ano].filter(Boolean).join(" ");
+  const mensal = parseMoney(f.mensalidade);
   return (
     <div
       ref={setNodeRef}
       style={style}
       {...attributes}
       {...listeners}
+      onClick={() => onEdit(card)}
       className="group rounded-md border bg-card p-3 shadow-sm hover:border-primary/40 cursor-grab active:cursor-grabbing"
     >
       <div className="flex items-start gap-2">
@@ -150,6 +159,28 @@ function SortableCard({
           <Trash2 className="h-3.5 w-3.5" />
         </button>
       </div>
+      {(veiculo || f.placa || mensal > 0) && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
+          {veiculo && (
+            <span className="inline-flex items-center gap-1">
+              <Car className="h-3 w-3" />
+              {veiculo}
+            </span>
+          )}
+          {f.placa && <span className="font-mono uppercase">{f.placa}</span>}
+          {mensal > 0 && <span className="font-medium text-foreground">{fmtMoney(mensal)}/mês</span>}
+        </div>
+      )}
+      {f.vistoria && (
+        <p className="mt-1 inline-flex items-center gap-1 text-[11px] text-violet-600 dark:text-violet-400">
+          <CalendarClock className="h-3 w-3" /> Vistoria {fmtVistoria(f.vistoria)}
+        </p>
+      )}
+      {card.lostReason && (
+        <p className="mt-1 inline-flex items-center gap-1 text-[11px] text-destructive">
+          <Ban className="h-3 w-3" /> {card.lostReason}
+        </p>
+      )}
       {card.description && (
         <p className="mt-1 text-xs text-muted-foreground line-clamp-2">{card.description}</p>
       )}
@@ -196,6 +227,7 @@ function ColumnView({
   onEditSla,
   onOpenCard,
   onDeleteCard,
+  onEditCard,
 }: {
   column: KanbanColumn;
   cards: KanbanCard[];
@@ -205,10 +237,12 @@ function ColumnView({
   onEditSla: (col: KanbanColumn) => void;
   onOpenCard: (c: KanbanCard) => void;
   onDeleteCard: (c: KanbanCard) => void;
+  onEditCard: (c: KanbanCard) => void;
 }) {
   const { t } = useTranslation();
   const { setNodeRef, isOver } = useDroppable({ id: column.id, data: { type: "column" } });
   const breached = cards.filter((c) => slaState(c, column.slaHours).breached).length;
+  const totalMensal = cards.reduce((acc, c) => acc + parseMoney(c.fields?.mensalidade), 0);
   return (
     <div
       ref={setNodeRef}
@@ -222,6 +256,11 @@ function ColumnView({
           <span className="h-2 w-2 rounded-full" style={{ background: column.color || "#4E93FF" }} />
           <p className="text-sm font-semibold">{column.name}</p>
           <span className="text-xs text-muted-foreground">{cards.length}</span>
+          {totalMensal > 0 && (
+            <span className="text-[10px] font-medium text-muted-foreground" title="Soma das mensalidades nesta etapa">
+              {fmtMoney(totalMensal)}/mês
+            </span>
+          )}
           {breached > 0 && (
             <span className="inline-flex items-center gap-1 rounded-full bg-destructive/15 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
               <AlertTriangle className="h-3 w-3" />
@@ -267,6 +306,7 @@ function ColumnView({
                 slaHours={column.slaHours}
                 onOpen={onOpenCard}
                 onDelete={onDeleteCard}
+                onEdit={onEditCard}
               />
             );
           })}
@@ -338,17 +378,23 @@ export default function KanbanPage() {
   const [slaValue, setSlaValue] = useState<string>("0");
   const [dragCard, setDragCard] = useState<KanbanCard | null>(null);
   const [seeded, setSeeded] = useState(false);
+  // Ficha do lead aberta (clique no cartão ou ao soltar em "Perdido").
+  const [editCard, setEditCard] = useState<KanbanCard | null>(null);
+  // Ao soltar em "Perdido" sem escolher o motivo, o cartão volta para cá.
+  const lostRevert = useRef<{ cardId: string; columnId: string; position: number } | null>(null);
+  // Soltar um cartão também gera um "clique": ignora logo após arrastar.
+  const lastDragEnd = useRef(0);
 
   const BOARD_TEMPLATES: Record<BoardTemplateKey, BoardTemplate> = useMemo(() => ({
     agv: {
       label: "Proteção Veicular (AGV)",
       color: "#0ea5e9",
       cols: [
-        { name: "Novo lead", color: "#94a3b8", type: "open" },
-        { name: "Cotação enviada", color: "#4E93FF", type: "open" },
-        { name: "Vistoria agendada", color: "#a855f7", type: "open" },
-        { name: "Vistoria feita", color: "#0ea5e9", type: "open" },
-        { name: "Adesão / pagamento", color: "#f59e0b", type: "open" },
+        { name: "Novo lead", color: "#94a3b8", type: "open", sla: 2 },
+        { name: "Cotação enviada", color: "#4E93FF", type: "open", sla: 48 },
+        { name: "Vistoria agendada", color: "#a855f7", type: "open", sla: 72 },
+        { name: "Vistoria feita", color: "#0ea5e9", type: "open", sla: 24 },
+        { name: "Adesão / pagamento", color: "#f59e0b", type: "open", sla: 48 },
         { name: "Ativo", color: "#22c55e", type: "won" },
         { name: "Perdido", color: "#ef4444", type: "lost" },
       ],
@@ -480,7 +526,7 @@ export default function KanbanPage() {
     try {
       const b = await createBoard(name, tpl.color);
       await clearDefaultColumns(b.id);
-      for (const c of tpl.cols) await createColumn(b.id, c.name, c.color, c.type);
+      for (const c of tpl.cols) await createColumn(b.id, c.name, c.color, c.type, c.sla ?? 0);
       setNewBoardName("");
       setCreatingBoard(false);
       await loadBoards();
@@ -499,7 +545,7 @@ export default function KanbanPage() {
       for (const ex of examples) {
         const b = await createBoard(ex.name, ex.color, "Cotação → vistoria → adesão");
         await clearDefaultColumns(b.id);
-        for (const c of ex.cols) await createColumn(b.id, c.name, c.color, c.type);
+        for (const c of ex.cols) await createColumn(b.id, c.name, c.color, c.type, c.sla ?? 0);
       }
       const bs = await loadBoards();
       if (bs.length) setActiveBoardId(bs[0].id);
@@ -570,6 +616,7 @@ export default function KanbanPage() {
 
   const handleDragEnd = async (e: DragEndEvent) => {
     setDragCard(null);
+    lastDragEnd.current = Date.now();
     if (!snapshot) return;
     const { active, over } = e;
     if (!over) return;
@@ -637,10 +684,30 @@ export default function KanbanPage() {
 
     try {
       await moveCard(activeCard.id, targetColumnId, targetIndex);
+      const target = snapshot.columns.find((c) => c.id === targetColumnId);
+      if (target?.stageType === "lost" && activeCard.columnId !== targetColumnId) {
+        // Perdido exige motivo: abre a ficha já no campo do motivo.
+        lostRevert.current = { cardId: activeCard.id, columnId: activeCard.columnId, position: activeCard.position };
+        setEditCard({ ...activeCard, columnId: targetColumnId });
+      }
     } catch (err) {
       toast.error((err as Error).message);
       setSnapshot(prev);
     }
+  };
+
+  const closeEdit = async () => {
+    setEditCard(null);
+    const rv = lostRevert.current;
+    lostRevert.current = null;
+    if (!rv) return;
+    try {
+      await moveCard(rv.cardId, rv.columnId, rv.position);
+      toast.info("Cartão voltou para a etapa anterior: escolha o motivo da perda para marcar como perdido.");
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+    await loadSnapshot(activeBoardId);
   };
 
   const openChat = (c: KanbanCard) => {
@@ -722,6 +789,9 @@ export default function KanbanPage() {
                   onEditSla={openSlaDialog}
                   onOpenCard={openChat}
                   onDeleteCard={setToDeleteCard}
+                  onEditCard={(c) => {
+                    if (Date.now() - lastDragEnd.current > 400) setEditCard(c);
+                  }}
                 />
               ))}
               {!columns.length && (
@@ -740,6 +810,16 @@ export default function KanbanPage() {
           </DndContext>
         )}
       </div>
+
+      <AgvCardDialog
+        card={editCard}
+        column={snapshot?.columns.find((c) => c.id === editCard?.columnId)}
+        onClose={() => void closeEdit()}
+        onSaved={() => {
+          lostRevert.current = null;
+          void loadSnapshot(activeBoardId);
+        }}
+      />
 
       {/* SLA da etapa */}
       <Dialog open={!!slaColumn} onOpenChange={(o) => !o && setSlaColumn(null)}>

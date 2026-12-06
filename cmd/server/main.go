@@ -89,6 +89,9 @@ func main() {
 		}
 	}
 
+	// Fluxo AGV: textos automáticos, SLA e entrada em Novo lead (uma vez só).
+	srv.agvSetup(ctx)
+
 	if err := srv.sessions.Restore(ctx); err != nil {
 		log.Error("session restore failed", "err", err)
 		os.Exit(1)

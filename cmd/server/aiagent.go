@@ -271,6 +271,7 @@ type aiHandoffInput struct {
 	Uso         string `json:"uso"`
 	Preocupacao string `json:"preocupacao"`
 	Resumo      string `json:"resumo"`
+	Placa       string `json:"placa"`
 }
 
 const aiHandoffToolName = "transferir_para_consultor"
@@ -288,6 +289,7 @@ func aiHandoffProperties() map[string]any {
 		"veiculo":     str("Tipo e marca/modelo do veículo, se informado."),
 		"ano":         str("Ano do veículo, se informado."),
 		"uso":         str("Uso do veículo: particular, trabalho, aplicativo, entrega."),
+		"placa":       str("Placa do veículo, se informada."),
 		"preocupacao": str("Maior preocupação: roubo/furto, colisão, terceiros, guincho."),
 		"resumo":      str("Resumo curto da conversa para o consultor, em português."),
 	}
@@ -537,6 +539,7 @@ func (s *Session) aiHandoff(ctx context.Context, a *aiAgent, chatJID string, in 
 	add("Cidade", in.Cidade)
 	add("Veículo", in.Veiculo)
 	add("Ano", in.Ano)
+	add("Placa", in.Placa)
 	add("Uso", in.Uso)
 	add("Preocupação", in.Preocupacao)
 	add("Resumo", in.Resumo)
@@ -556,7 +559,7 @@ func (s *Session) aiHandoff(ctx context.Context, a *aiAgent, chatJID string, in 
 				desc += "\n\n"
 			}
 			desc += summary
-			upd := cardUpdate{Description: &desc}
+			upd := cardUpdate{Description: &desc, MergeFields: agvFieldsFromAI(in)}
 			if in.Nome != "" && (c.Title == "" || strings.Contains(c.Title, "@") || strings.HasPrefix(c.Title, "+") || isDigits(c.Title)) {
 				title := in.Nome
 				upd.Title = &title

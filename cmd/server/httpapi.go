@@ -55,6 +55,7 @@ func (s *server) routes() http.Handler {
 	s.registerQueueRoutes(mux)
 	s.registerTagRoutes(mux)
 	s.registerKanbanRoutes(mux)
+	s.registerAGVBackupRoutes(mux)
 	s.registerQuickReplyRoutes(mux)
 	s.registerTranscriptRoutes(mux)
 	s.registerScheduleRoutes(mux)

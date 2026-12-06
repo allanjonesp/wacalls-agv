@@ -2,6 +2,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Globe, Instagram, KanbanSquare, MessageSquareText, PhoneCall, Tag, Wifi } from "lucide-react";
+import { AgvBackupCard, AgvFluxoCard } from "@/components/domain/kanban/AgvHelpSections";
 
 // Dados da Universo AGV exibidos na aba Ajuda.
 const ASSISTENCIA_24H = "0800-222-8000";
@@ -19,7 +20,7 @@ const GUIA = [
   {
     Icon: KanbanSquare,
     title: "Funil de vendas",
-    text: "No Kanban, arraste cada lead pelas etapas: Novo lead, Cotação enviada, Vistoria agendada, Vistoria feita, Adesão / pagamento, Ativo ou Perdido.",
+    text: "No Kanban, arraste cada lead pelas etapas. Clique no cartão para abrir a ficha: veículo, placa, FIPE, plano, mensalidade e data da vistoria.",
   },
   {
     Icon: MessageSquareText,
@@ -103,6 +104,10 @@ export default function HelpPage() {
             ))}
           </CardContent>
         </Card>
+
+        <AgvFluxoCard />
+
+        <AgvBackupCard />
 
         <p className="text-xs text-muted-foreground/70">
           Baseado no WaCalls, software livre sob licença MIT. Copyright (c) 2026 jotadev66 e colaboradores.
