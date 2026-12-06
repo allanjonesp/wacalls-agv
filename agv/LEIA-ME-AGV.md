@@ -10,7 +10,7 @@ Versão do WaCalls (MIT, de raphaelbat/wacalls-chat) adaptada para consultor do 
 - **Origem do lead:** na primeira mensagem o CRM descobre de onde o cliente veio e põe a etiqueta `Origem: Site`, `Origem: Instagram`, `Origem: Facebook`, `Origem: Meta Ads` ou `Origem: Google`, além de anotar no card do Kanban.
   - Anúncio "Clique para WhatsApp" do Meta: detectado sozinho (o WhatsApp avisa que veio de anúncio).
   - Site e Google: a mensagem pré-preenchida precisa ter a marca `(origem: site)` ou `(origem: google | campanha: nome-da-campanha)`.
-- **Atendente virtual (IA Claude):** responde conversas novas, coleta nome, cidade, veículo, ano e uso para aplicativo, e passa para você com um resumo no card do Kanban e a etiqueta `IA: ...`. Não informa preço. Ver "Ligar o atendente IA" abaixo.
+- **Atendente virtual (IA Claude):** responde conversas novas, coleta nome, veículo e ano, uso, cidade/bairro e a maior preocupação, tira dúvidas básicas com a base de conhecimento da AGV e passa para você com um resumo no card do Kanban e a etiqueta `IA: ...`. Só fala da adesão "a partir de"; mensalidade e valores exatos vão na sua cotação. Fala como "assistente virtual do Consultor da Universo AGV Fortaleza", sem nome pessoal. Ver "Ligar o atendente IA" abaixo.
 
 ## Instalar (uma vez)
 1. Instale **Git**, **Node.js 20 LTS** e **Go** (go.dev/dl). Feche e abra o PowerShell.

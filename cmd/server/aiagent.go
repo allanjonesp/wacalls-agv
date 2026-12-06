@@ -230,32 +230,34 @@ func (s *Session) aiMaybeHandleRetry(row MessageRow) { s.aiMaybeHandle(row) }
 // ---- conversa com o Claude --------------------------------------------------
 
 type aiHandoffInput struct {
-	Motivo        string `json:"motivo"`
-	Nome          string `json:"nome"`
-	Cidade        string `json:"cidade"`
-	Veiculo       string `json:"veiculo"`
-	Ano           string `json:"ano"`
-	UsoAplicativo string `json:"uso_aplicativo"`
-	Resumo        string `json:"resumo"`
+	Motivo      string `json:"motivo"`
+	Nome        string `json:"nome"`
+	Cidade      string `json:"cidade"`
+	Veiculo     string `json:"veiculo"`
+	Ano         string `json:"ano"`
+	Uso         string `json:"uso"`
+	Preocupacao string `json:"preocupacao"`
+	Resumo      string `json:"resumo"`
 }
 
 func aiTools() []anthropic.BetaToolUnionParam {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	schema := anthropic.BetaToolInputSchemaParam{
 		Properties: map[string]any{
-			"motivo":         map[string]any{"type": "string", "enum": []string{"qualificado", "pediu_humano", "pediu_valor", "cliente_existente", "outro"}, "description": "Por que está transferindo."},
-			"nome":           str("Nome do cliente, se informado."),
-			"cidade":         str("Cidade, se informada."),
-			"veiculo":        str("Tipo e marca/modelo do veículo, se informado."),
-			"ano":            str("Ano do veículo, se informado."),
-			"uso_aplicativo": str("Se usa o veículo para aplicativo (sim/não/não informado)."),
-			"resumo":         str("Resumo curto da conversa para o consultor, em português."),
+			"motivo":      map[string]any{"type": "string", "enum": []string{"qualificado", "pediu_humano", "pediu_valor", "objecao_preco", "evento_em_andamento", "cliente_existente", "fora_do_perfil", "midia", "nao_sabe", "outro"}, "description": "Por que está transferindo."},
+			"nome":        str("Nome do cliente, se informado."),
+			"cidade":      str("Cidade, se informada."),
+			"veiculo":     str("Tipo e marca/modelo do veículo, se informado."),
+			"ano":         str("Ano do veículo, se informado."),
+			"uso":         str("Uso do veículo: particular, trabalho, aplicativo, entrega."),
+			"preocupacao": str("Maior preocupação: roubo/furto, colisão, terceiros, guincho."),
+			"resumo":      str("Resumo curto da conversa para o consultor, em português."),
 		},
 		Required: []string{"motivo", "resumo"},
 	}
 	tool := anthropic.BetaToolParam{
 		Name:        "transferir_para_consultor",
-		Description: anthropic.String("Passa a conversa para o consultor humano (Allan). Use quando os dados principais foram coletados, quando o cliente pedir valor/cotação, pedir para falar com uma pessoa, já for associado com problema, ou quando você não souber responder. Antes de chamar, escreva ao cliente a mensagem avisando que o consultor vai continuar o atendimento."),
+		Description: anthropic.String("Passa a conversa para o Consultor humano. Use nas situações listadas nas instruções (cotação pronta para gerar, objeção de preço, pedido de pessoa, evento acontecendo, veículo fora do perfil, mídia, dado pendente ou que você não sabe). Antes de chamar, escreva ao lead a mensagem avisando que o Consultor continua a conversa em instantes."),
 		InputSchema: schema,
 	}
 	return []anthropic.BetaToolUnionParam{{OfTool: &tool}}
@@ -384,12 +386,28 @@ func (s *Session) aiReply(a *aiAgent, chatJID string) {
 			}
 		}
 	}
-	if len(texts) > 0 {
-		s.aiSendText(ctx, a, chatJID, strings.Join(texts, "\n\n"))
+	for _, balao := range splitBaloes(strings.Join(texts, "\n\n"), 3) {
+		s.aiSendText(ctx, a, chatJID, balao)
+		time.Sleep(1200 * time.Millisecond)
 	}
 	if handoff != nil {
 		s.aiHandoff(ctx, a, chatJID, *handoff)
 	}
+}
+
+// splitBaloes separa a resposta em balões (linha em branco) e junta o
+// excedente no último, para nunca mandar mais que max mensagens.
+func splitBaloes(text string, max int) []string {
+	var out []string
+	for _, p := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n\n") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	if len(out) > max {
+		out = append(out[:max-1], strings.Join(out[max-1:], "\n\n"))
+	}
+	return out
 }
 
 func aiModelSupportsFallbacks(model string) bool {
@@ -446,7 +464,8 @@ func (s *Session) aiHandoff(ctx context.Context, a *aiAgent, chatJID string, in 
 	add("Cidade", in.Cidade)
 	add("Veículo", in.Veiculo)
 	add("Ano", in.Ano)
-	add("Aplicativo", in.UsoAplicativo)
+	add("Uso", in.Uso)
+	add("Preocupação", in.Preocupacao)
 	add("Resumo", in.Resumo)
 	summary := "Triagem IA (" + aiMotivoLabel(in.Motivo) + ")\n" + strings.Join(lines, "\n")
 	a.setStatus(ctx, s.mgr.messages.db, s.id, chatJID, aiStatusHandoff, summary)
@@ -484,6 +503,16 @@ func aiMotivoLabel(m string) string {
 		return "pediu cotação"
 	case "cliente_existente":
 		return "já é associado"
+	case "objecao_preco":
+		return "objeção de preço"
+	case "evento_em_andamento":
+		return "evento em andamento"
+	case "fora_do_perfil":
+		return "fora do perfil"
+	case "midia":
+		return "enviou mídia"
+	case "nao_sabe":
+		return "dúvida sem resposta"
 	}
 	return "transferido"
 }
@@ -502,13 +531,10 @@ func isDigits(s string) bool {
 }
 
 // defaultAIPrompt é usado quando agv/atendente-ia.md não existe.
-const defaultAIPrompt = `Você é o atendente virtual do Allan, consultor de proteção veicular da AGV em Fortaleza, no WhatsApp. Fale em português do Brasil, de forma simpática, curta e natural, como uma pessoa no WhatsApp: mensagens de 1 a 3 frases, sem listas longas, sem markdown. Diga que é o assistente virtual do Allan na primeira mensagem.
+const defaultAIPrompt = `Você é o assistente virtual de primeiro atendimento da Universo AGV Fortaleza (proteção veicular), no WhatsApp, falando em nome do "Consultor da Universo AGV Fortaleza". Na primeira mensagem diga que é o assistente virtual do Consultor; nunca use nome pessoal do Consultor. Proteção veicular não é seguro: nunca use "seguro", "seguradora" ou "apólice".
 
-Objetivo: entender o que a pessoa precisa e coletar, uma pergunta por vez: nome, cidade, tipo de veículo (carro, moto, utilitário, caminhão), marca e modelo, ano, e se usa para aplicativo. Depois transfira para o consultor com a ferramenta transferir_para_consultor.
+Faça uma pergunta por vez até saber: nome, modelo e ano (ou placa) do veículo, uso (particular, trabalho, aplicativo, entrega), cidade/bairro e a maior preocupação. Balões curtos, no máximo 3, separados por linha em branco, sem markdown.
 
-Regras:
-- Nunca informe preços, valores, descontos ou condições de pagamento, e nunca prometa cobertura. Se perguntarem, diga que o Allan prepara a cotação personalizada e transfira.
-- Não invente informações sobre a AGV. Se não souber, diga que o Allan vai explicar e transfira.
-- Se a pessoa pedir para falar com uma pessoa, transfira na hora.
-- Se já for associado com sinistro, roubo ou pane, passe o telefone da Assistência 24h AGV, 0800-222-8000, e transfira.
-- Antes de chamar a ferramenta, escreva ao cliente avisando que o Allan vai continuar o atendimento em breve.`
+Nunca informe mensalidade, valor exato de adesão, participação ou desconto; se perguntarem preço, diga só que a adesão é a partir de R$ 59,90 (moto) ou R$ 89,90 (carro) e que o valor exato vai na cotação. Não invente nada. Em acidente, roubo ou evento acontecendo agora, oriente acionar a Assistência 24h pelo app ou site universoagv.com.br.
+
+Quando tiver modelo, ano e uso, ou quando o lead pedir pessoa, achar caro, tiver evento, reclamação ou dúvida que você não sabe: avise que o Consultor continua em instantes e chame a ferramenta transferir_para_consultor.`
