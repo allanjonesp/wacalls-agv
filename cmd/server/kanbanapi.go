@@ -225,6 +225,7 @@ func (s *server) handleKBCardCreate(w http.ResponseWriter, r *http.Request) {
 		ColumnID, Title, Description, Color string
 		SessionID, ChatJID, AssigneeID      string
 		DueAt                               int64
+		Fields                              map[string]string
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
@@ -234,7 +235,7 @@ func (s *server) handleKBCardCreate(w http.ResponseWriter, r *http.Request) {
 		BoardID: boardID, ColumnID: body.ColumnID, Title: body.Title,
 		Description: body.Description, Color: body.Color,
 		SessionID: body.SessionID, ChatJID: body.ChatJID,
-		AssigneeID: body.AssigneeID, DueAt: body.DueAt,
+		AssigneeID: body.AssigneeID, DueAt: body.DueAt, Fields: body.Fields,
 	})
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -258,6 +259,8 @@ func (s *server) handleKBCardUpdate(w http.ResponseWriter, r *http.Request) {
 		Title, Description, Color      *string
 		AssigneeID, ChatJID, SessionID *string
 		DueAt                          *int64
+		Fields                         map[string]string
+		LostReason                     *string
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
@@ -266,10 +269,16 @@ func (s *server) handleKBCardUpdate(w http.ResponseWriter, r *http.Request) {
 	if err := s.kanban.UpdateCard(r.Context(), id, cardUpdate{
 		Title: body.Title, Description: body.Description, Color: body.Color,
 		AssigneeID: body.AssigneeID, ChatJID: body.ChatJID, SessionID: body.SessionID,
-		DueAt: body.DueAt,
+		DueAt: body.DueAt, Fields: body.Fields, LostReason: body.LostReason,
 	}); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
+	}
+	// Mudou a data da vistoria ou o motivo de perda: o fluxo AGV reagenda.
+	if body.Fields != nil || body.LostReason != nil {
+		if updated, err := s.kanban.GetCard(r.Context(), id); err == nil {
+			go s.agvOnCardEdited(updated, card)
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

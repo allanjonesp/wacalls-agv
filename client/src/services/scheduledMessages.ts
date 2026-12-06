@@ -11,6 +11,8 @@ export type ScheduledMessage = {
   error?: string;
   createdAt: number;
   sentAt?: number;
+  /** "agv:<etapa>" quando foi o fluxo AGV que agendou. */
+  source?: string;
 };
 
 export const listScheduledMessages = (sessionId: string, chatJid?: string) =>

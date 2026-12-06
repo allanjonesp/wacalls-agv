@@ -35,6 +35,12 @@ export type KanbanCard = {
   dueAt?: number;
   createdAt: number;
   updatedAt: number;
+  /** Campos do funil AGV (veiculo, ano, placa, fipe, uso, plano, adesao, mensalidade, cidade, vistoria, indicadoPor). */
+  fields?: Record<string, string>;
+  /** Motivo escolhido ao mover para uma etapa "Perdido". */
+  lostReason?: string;
+  /** Quando o cartão entrou na etapa atual (segundos). Base do SLA. */
+  stageAt?: number;
 };
 
 export type AutomationKind = "replied" | "answered_call" | "new_contact";

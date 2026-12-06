@@ -238,6 +238,10 @@ func newServer(ctx context.Context, dbPath, staticDir string, maxCalls int, log 
 	}
 	srv.startScheduleWorker(ctx)
 
+	// Fluxo de atendimento AGV (agvflow.go) e backup automático (agvbackup.go).
+	kanban.OnStageChange = srv.agvOnStageChange
+	srv.startAGVBackup(ctx, dbPath)
+
 	// O disparador das campanhas roda em segundo plano, com o mesmo ciclo de
 	// vida do servidor.
 	srv.campaignRunner = newCampaignRunner(campaigns, bridge, mgr, log)

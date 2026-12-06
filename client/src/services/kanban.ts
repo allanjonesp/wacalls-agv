@@ -54,6 +54,7 @@ export type CreateCardInput = {
   chatJid?: string;
   assigneeId?: string;
   dueAt?: number;
+  fields?: Record<string, string>;
 };
 export const createCard = (boardId: string, input: CreateCardInput) =>
   apiPost<KanbanCard>(`/api/kanban/boards/${boardId}/cards`, input);
@@ -66,6 +67,8 @@ export type UpdateCardInput = Partial<{
   chatJid: string;
   sessionId: string;
   dueAt: number;
+  fields: Record<string, string>;
+  lostReason: string;
 }>;
 export const updateCard = (id: string, input: UpdateCardInput) =>
   put(`/api/kanban/cards/${id}`, input);
