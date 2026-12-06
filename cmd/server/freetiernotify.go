@@ -135,9 +135,9 @@ func (s *server) sendFreeTierEmail(ctx context.Context, userID, kind, label stri
 	if to == "" {
 		return
 	}
-	subject := fmt.Sprintf("[VozZap] Você atingiu %d%% do limite de %s", threshold, label)
+	subject := fmt.Sprintf("[CRM AGV] Você atingiu %d%% do limite de %s", threshold, label)
 	if threshold >= 100 {
-		subject = fmt.Sprintf("[VozZap] Limite do plano gratuito atingido — %s", label)
+		subject = fmt.Sprintf("[CRM AGV] Limite do plano gratuito atingido — %s", label)
 	}
 	body := fmt.Sprintf(`Olá,
 
@@ -147,7 +147,7 @@ Você utilizou %d de %d %s do seu plano gratuito (%d%%).
 
 Para liberar uso ilimitado e continuar atendendo sem interrupções, assine um plano em Configurações → Financeiro.
 
-— VozZap
+— CRM Universo AGV
 `, used, limit, label, threshold,
 		map[bool]string{true: "Seu limite semanal foi atingido. Novas operações serão bloqueadas até a próxima semana ou contratação de um plano.", false: "Você está próximo do limite semanal. Considere contratar um plano para evitar interrupções."}[threshold >= 100],
 	)

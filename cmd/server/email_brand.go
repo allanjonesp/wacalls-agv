@@ -18,7 +18,7 @@ type emailBrand struct {
 }
 
 func (s *server) loadEmailBrand(ctx context.Context, r *http.Request) emailBrand {
-	b := emailBrand{AppName: "VozZap"}
+	b := emailBrand{AppName: "CRM Universo AGV"}
 	b.BaseURL = baseURLFromRequest(r)
 	v, _ := s.settings.getKV(ctx, "whitelabel")
 	if v != "" {
