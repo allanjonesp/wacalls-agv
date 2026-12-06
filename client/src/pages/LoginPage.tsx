@@ -29,7 +29,7 @@ export const LoginPage = () => {
   const loading = useAuth((s) => s.loading);
   const login = useAuth((s) => s.login);
   const refresh = useAuth((s) => s.refresh);
-  const [email, setEmail] = useState("wacalls@admin.com");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -75,32 +75,26 @@ export const LoginPage = () => {
       {/* Ambient background */}
       <div className="pointer-events-none absolute inset-0 -z-10">
         <div className="absolute -top-24 -left-24 h-[420px] w-[420px] rounded-full bg-primary/25 blur-3xl" />
-        <div className="absolute top-1/3 -right-32 h-[520px] w-[520px] rounded-full bg-emerald-500/20 blur-3xl" />
+        <div className="absolute top-1/3 -right-32 h-[520px] w-[520px] rounded-full bg-cyan-400/20 blur-3xl" />
         <div className="absolute bottom-0 left-1/3 h-[380px] w-[380px] rounded-full bg-sky-500/15 blur-3xl" />
       </div>
 
       <div className="mx-auto grid min-h-dvh w-full max-w-6xl grid-cols-1 items-center gap-8 px-4 py-8 lg:grid-cols-2 lg:gap-12 lg:px-8">
         {/* Brand / marketing panel */}
-        <aside className="relative hidden overflow-hidden rounded-3xl border bg-gradient-to-br from-primary/90 via-emerald-500/80 to-teal-600/90 p-10 text-primary-foreground shadow-2xl lg:flex lg:h-[640px] lg:flex-col lg:justify-between">
+        <aside className="relative hidden overflow-hidden rounded-3xl border agv-hero-panel p-10 text-primary-foreground shadow-2xl lg:flex lg:h-[640px] lg:flex-col lg:justify-between">
           <div className="pointer-events-none absolute inset-0 opacity-30 mix-blend-overlay [background-image:radial-gradient(circle_at_20%_20%,white_0,transparent_40%),radial-gradient(circle_at_80%_60%,white_0,transparent_35%)]" />
 
           <div className="relative z-10 flex items-center gap-3">
-            <div className="grid h-11 w-11 place-items-center rounded-xl bg-white/15 backdrop-blur">
-              <PhoneCall className="h-5 w-5" />
-            </div>
-            <div>
-              <p className="text-lg font-semibold tracking-tight">Calls</p>
-              <p className="text-xs opacity-80">{t("pages.login.brandTagline", { defaultValue: "Atendimento & chamadas em um só lugar" })}</p>
-            </div>
+            <img src="/agv-logo.png" alt="Universo AGV Proteção Veicular" className="h-14 w-auto agv-logo-glow" />
           </div>
 
           <div className="relative z-10 space-y-5">
             <h2 className="text-3xl font-semibold leading-tight tracking-tight">
-              {t("pages.login.heroHeadline", { defaultValue: "Converse, ligue e converta —" })}{" "}
-              <span className="opacity-80">{t("pages.login.heroHeadlineAccent", { defaultValue: "tudo em uma única tela." })}</span>
+              <span className="agv-display">CRM do Consultor</span>{" "}
+              <span className="agv-neon-text">Universo AGV</span>
             </h2>
             <ul className="space-y-3 text-sm">
-              {bullets.map((bullet, i) => {
+              {["Leads do WhatsApp em tempo real", "Funil: cotação, vistoria e adesão", "Follow-up e respostas rápidas", "Seus dados no seu computador"].map((bullet, i) => {
                 const Icon = BULLET_ICONS[i % BULLET_ICONS.length];
                 return (
                   <li key={i} className="flex items-start gap-3">
@@ -114,19 +108,17 @@ export const LoginPage = () => {
 
           <div className="relative z-10 flex items-center gap-2 text-xs opacity-80">
             <Sparkles className="h-3.5 w-3.5" />
-            <span>{t("pages.login.freeBadge", { defaultValue: "Calls — Gratuito" })}</span>
+            <span>Proteção Veicular · universoagv.com.br</span>
           </div>
         </aside>
 
         {/* Login card */}
         <div className="mx-auto w-full max-w-md">
-          <div className="rounded-2xl border bg-card/80 p-8 shadow-xl backdrop-blur-xl">
+          <div className="rounded-2xl border bg-card/80 p-8 shadow-xl backdrop-blur-xl agv-neon-card">
             <div className="mb-6 flex flex-col items-center gap-3 text-center lg:hidden">
-              <div className="grid h-14 w-14 place-items-center rounded-2xl bg-primary text-primary-foreground shadow-lg shadow-primary/30">
-                <PhoneCall className="h-6 w-6" />
-              </div>
+              <img src="/agv-logo.png" alt="Universo AGV" className="h-12 w-auto agv-logo-glow" />
               <div>
-                <h1 className="text-2xl font-semibold tracking-tight">Calls</h1>
+                <h1 className="text-2xl font-semibold tracking-tight agv-display">CRM AGV</h1>
                 <p className="text-sm text-muted-foreground">{t("pages.login.mobileSubtitle", { defaultValue: "Entre para acessar sua conta" })}</p>
               </div>
             </div>
@@ -212,24 +204,7 @@ export const LoginPage = () => {
           </div>
 
           <p className="mt-4 text-center text-xs text-muted-foreground">
-            {t("pages.login.sponsoredBy", { defaultValue: "Patrocinado pelo canal" })}{" "}
-            <a
-              href="https://www.youtube.com/@vemfazer"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-medium text-primary hover:underline"
-            >
-              Vem Fazer
-            </a>{" "}
-            &amp;{" "}
-            <a
-              href="https://equipechat.com.br"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-medium text-primary hover:underline"
-            >
-              equipechat.com.br
-            </a>
+            Universo AGV Proteção Veicular · baseado no WaCalls (open source)
           </p>
         </div>
       </div>

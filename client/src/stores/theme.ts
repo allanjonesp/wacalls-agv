@@ -2,8 +2,8 @@ import { create } from "zustand";
 
 type Theme = "light" | "dark";
 const initial: Theme =
-  (localStorage.getItem("theme") as Theme | null) ??
-  (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  // AGV: o visual neon foi pensado para o tema escuro, que é o padrão.
+  (localStorage.getItem("theme") as Theme | null) ?? "dark";
 
 export const useTheme = create<{ theme: Theme; toggle: () => void }>((set) => ({
   theme: initial,
