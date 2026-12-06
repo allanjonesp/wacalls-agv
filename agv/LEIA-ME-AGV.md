@@ -25,7 +25,7 @@ Versão do WaCalls (MIT, de raphaelbat/wacalls-chat) adaptada para consultor do 
    ```powershell
    powershell -ExecutionPolicy Bypass -File C:\crm-agv\agv\seed-agv.ps1 -Email SEU@EMAIL -Senha UMA_SENHA_FORTE
    ```
-6. Edite em **Respostas rápidas** os campos entre colchetes, como `[VALOR]` e `[TELEFONE DA ASSISTENCIA]`.
+6. Edite em **Respostas rápidas** os campos entre colchetes, como `[VALOR]`.
 
 ## Dia a dia
 - O PC precisa ficar ligado e o `crm-agv.exe` aberto para receber mensagens.

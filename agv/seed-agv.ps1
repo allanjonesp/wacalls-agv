@@ -39,7 +39,7 @@ $qr = @(
   @{ shortcut = "carencia"; title = "Carência da assistência 24h";
      content = "Lembrando, {{primeiro_nome}}: a Assistência 24h fica disponível após 72 horas da adesão, com seus dados aprovados e a ativação confirmada. O uso é limitado a 1 acionamento por mês." },
   @{ shortcut = "assist"; title = "Como acionar a assistência 24h";
-     content = "{{primeiro_nome}}, para acionar a Assistência 24h (reboque, pane seca, chaveiro, troca de pneu, carga de bateria) ligue para [TELEFONE DA ASSISTENCIA] e informe placa, endereço exato e o que aconteceu." },
+     content = "{{primeiro_nome}}, para acionar a Assistência 24h (reboque, pane seca, chaveiro, troca de pneu, carga de bateria) ligue para *0800-222-8000* e informe placa, endereço exato e o que aconteceu." },
   @{ shortcut = "bemvindo"; title = "Boas-vindas ao associado";
      content = "Seja bem-vindo ao *Universo AGV*, {{primeiro_nome}}! Sua proteção está ativa. Salve este numero: qualquer dúvida ou sinistro, é só me chamar aqui. Site: universoagv.com.br" },
   @{ shortcut = "follow"; title = "Follow-up de cotação";
