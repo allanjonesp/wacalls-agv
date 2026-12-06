@@ -48,3 +48,6 @@ licenca.json
 # binario que o `go build ./cmd/server` deixa na raiz
 /server
 /wacalls
+
+# Configuração local do CRM AGV (chave da IA)
+agv.env

@@ -65,10 +65,17 @@ func (s *Session) handleWAMessage(evt *events.Message) {
 		s.log.Warn("persist message failed", "err", err)
 		return
 	}
+	if row.FromMe {
+		s.aiNoteOutbound(row)
+	}
 	if !row.FromMe && onInboundMessage != nil {
 		onInboundMessage(s.id, row.ChatJID)
 	}
 	s.upsertChatMeta(row, evt.Info.PushName, evt.Info.IsGroup)
+	// Origem do lead (anúncio Meta, site, Google): etiqueta + nota no card.
+	if !row.FromMe && !evt.Info.IsGroup && !isGroupChatJID(row.ChatJID) {
+		s.applyLeadOrigin(row, evt.Message)
+	}
 	s.mgr.broker.emitMessage(row)
 	// If the customer is answering a previously-sent satisfaction survey,
 	// capture the score and skip the regular flow routing for this reply.
@@ -380,6 +387,11 @@ func (s *Session) routeMessageToFlow(row MessageRow) {
 	if keywordFlowID != "" {
 		slog.Info("flow routing: keyword match", "session", s.id, "chat", row.ChatJID, "flow", keywordFlowID)
 		s.mgr.flowExec.StartForMessage(s.mgr.appCtx, s.id, ownerID, keywordFlowID, row)
+		return
+	}
+	// Atendente IA (AGV_IA=on): atende conversas novas quando não há fluxo
+	// vinculado à conexão nem palavra-chave. Ver aiagent.go.
+	if flowID == "" && s.aiMaybeHandle(row) {
 		return
 	}
 	// "Operator already replied" gate: skip the bot only when there is
