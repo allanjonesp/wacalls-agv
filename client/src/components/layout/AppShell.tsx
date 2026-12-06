@@ -62,8 +62,8 @@ const AppShellInner = ({ children }: { children: ReactNode }) => {
     return () => { alive = false; off(); };
   }, []);
   const isDark = theme === "dark" || (typeof document !== "undefined" && document.documentElement.classList.contains("dark"));
-  const brandLogo = (isDark ? wl?.logoDark : wl?.logoLight) || wl?.logoLight || wl?.logoDark;
-  const brandName = wl?.appName || "VozZap";
+  const brandLogo = (isDark ? wl?.logoDark : wl?.logoLight) || wl?.logoLight || wl?.logoDark || "/agv-logo.png";
+  const brandName = wl?.appName || "Universo AGV";
   const isSuperAdmin =
     !!user && user.email.trim().toLowerCase() === "wacalls@admin.com";
   const isAdmin = !!user?.roles.includes("admin") || isSuperAdmin;
@@ -254,7 +254,7 @@ const AppShellInner = ({ children }: { children: ReactNode }) => {
     <div className="flex h-dvh w-full overflow-hidden bg-muted/30">
       {/* Desktop sidebar */}
       <aside
-        className={`sticky top-0 z-30 hidden h-dvh shrink-0 flex-col border-r bg-background transition-[width] duration-200 md:flex ${collapsed ? "w-16" : "w-60"}`}
+        className={`agv-sidebar sticky top-0 z-30 hidden h-dvh shrink-0 flex-col border-r bg-background transition-[width] duration-200 md:flex ${collapsed ? "w-16" : "w-60"}`}
         aria-label={t("nav.menu")}
       >
         {renderSidebar(false)}

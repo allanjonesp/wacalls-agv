@@ -466,12 +466,20 @@ export default function KanbanPage() {
     [snapshot],
   );
 
+  // O backend cria 3 colunas padrão (A fazer, Em andamento, Concluído) em todo
+  // board novo; removemos para o board ficar só com as colunas do modelo.
+  const clearDefaultColumns = async (boardId: string) => {
+    const snap = await getBoard(boardId);
+    for (const c of snap?.columns ?? []) await deleteColumn(c.id);
+  };
+
   const handleCreateBoard = async () => {
     const name = newBoardName.trim();
     if (!name) return;
     const tpl = BOARD_TEMPLATES[newBoardTemplate];
     try {
       const b = await createBoard(name, tpl.color);
+      await clearDefaultColumns(b.id);
       for (const c of tpl.cols) await createColumn(b.id, c.name, c.color, c.type);
       setNewBoardName("");
       setCreatingBoard(false);
@@ -490,6 +498,7 @@ export default function KanbanPage() {
       const examples = [{ name: "Funil Proteção Veicular", color: agvTpl.color, cols: agvTpl.cols }];
       for (const ex of examples) {
         const b = await createBoard(ex.name, ex.color, "Cotação → vistoria → adesão");
+        await clearDefaultColumns(b.id);
         for (const c of ex.cols) await createColumn(b.id, c.name, c.color, c.type);
       }
       const bs = await loadBoards();

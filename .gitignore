@@ -51,3 +51,4 @@ licenca.json
 
 # Configuração local do CRM AGV (chave da IA)
 agv.env
+media/
