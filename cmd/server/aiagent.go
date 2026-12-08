@@ -272,6 +272,8 @@ type aiHandoffInput struct {
 	Preocupacao string `json:"preocupacao"`
 	Resumo      string `json:"resumo"`
 	Placa       string `json:"placa"`
+	Marca       string `json:"marca"`
+	Tipo        string `json:"tipo"`
 }
 
 const aiHandoffToolName = "transferir_para_consultor"
@@ -286,7 +288,9 @@ func aiHandoffProperties() map[string]any {
 		"motivo":      map[string]any{"type": "string", "enum": []string{"qualificado", "pediu_humano", "pediu_valor", "objecao_preco", "evento_em_andamento", "cliente_existente", "fora_do_perfil", "midia", "nao_sabe", "outro"}, "description": "Por que está transferindo."},
 		"nome":        str("Nome do cliente, se informado."),
 		"cidade":      str("Cidade, se informada."),
-		"veiculo":     str("Tipo e marca/modelo do veículo, se informado."),
+		"tipo":        map[string]any{"type": "string", "enum": []string{"carro", "moto", "caminhao", "outro"}, "description": "Tipo do veículo, se souber."},
+		"marca":       str("Marca do veículo (ex.: Chevrolet, Fiat, Honda), mesmo que o lead só tenha dito o modelo."),
+		"veiculo":     str("Modelo e versão do veículo como o lead informou (ex.: Onix LT 1.0 turbo), se informado."),
 		"ano":         str("Ano do veículo, se informado."),
 		"uso":         str("Uso do veículo: particular, trabalho, aplicativo, entrega."),
 		"placa":       str("Placa do veículo, se informada."),
@@ -537,12 +541,31 @@ func (s *Session) aiHandoff(ctx context.Context, a *aiAgent, chatJID string, in 
 	}
 	add("Nome", in.Nome)
 	add("Cidade", in.Cidade)
-	add("Veículo", in.Veiculo)
+	veic := in.Veiculo
+	if m := strings.TrimSpace(in.Marca); m != "" && !strings.Contains(strings.ToLower(veic), strings.ToLower(m)) {
+		veic = m + " " + veic
+	}
+	add("Veículo", veic)
 	add("Ano", in.Ano)
 	add("Placa", in.Placa)
 	add("Uso", in.Uso)
 	add("Preocupação", in.Preocupacao)
 	add("Resumo", in.Resumo)
+	fields := agvFieldsFromAI(in)
+	if fipeEnabled() && strings.TrimSpace(in.Veiculo) != "" {
+		fctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		res, err := fipeLookup(fctx, in.Tipo, in.Marca, in.Veiculo, in.Ano)
+		cancel()
+		if err != nil {
+			s.log.Warn("consulta FIPE falhou", "chat", chatJID, "err", err)
+		}
+		if txt, val := fipeSummary(res); txt != "" {
+			lines = append(lines, txt)
+			if val != "" {
+				fields["fipe"] = val
+			}
+		}
+	}
 	summary := "Triagem IA (" + aiMotivoLabel(in.Motivo) + ")\n" + strings.Join(lines, "\n")
 	a.setStatus(ctx, s.mgr.messages.db, s.id, chatJID, aiStatusHandoff, summary)
 	s.log.Info("atendente IA: transferido", "chat", chatJID, "motivo", in.Motivo)
@@ -559,7 +582,7 @@ func (s *Session) aiHandoff(ctx context.Context, a *aiAgent, chatJID string, in 
 				desc += "\n\n"
 			}
 			desc += summary
-			upd := cardUpdate{Description: &desc, MergeFields: agvFieldsFromAI(in)}
+			upd := cardUpdate{Description: &desc, MergeFields: fields}
 			if in.Nome != "" && (c.Title == "" || strings.Contains(c.Title, "@") || strings.HasPrefix(c.Title, "+") || isDigits(c.Title)) {
 				title := in.Nome
 				upd.Title = &title
@@ -609,7 +632,7 @@ func isDigits(s string) bool {
 // defaultAIPrompt é usado quando agv/atendente-ia.md não existe.
 const defaultAIPrompt = `Você faz o primeiro atendimento da Universo AGV Fortaleza (proteção veicular) no WhatsApp. Apresente-se sempre como "Consultor da Universo AGV Fortaleza"; nunca use nome pessoal. Se perguntarem se é robô ou IA, não negue: diga que é o atendimento automático do Consultor e ofereça passar para ele. Proteção veicular não é seguro: nunca use "seguro", "seguradora" ou "apólice".
 
-Faça uma pergunta por vez até saber: nome, modelo e ano (ou placa) do veículo, uso (particular, trabalho, aplicativo, entrega), cidade/bairro e a maior preocupação. Balões curtos, no máximo 3, separados por linha em branco, sem markdown.
+Faça uma pergunta por vez até saber: nome, modelo e ano (ou placa) do veículo, uso (particular, trabalho, aplicativo, entrega), cidade/bairro e a maior preocupação; a versão (ex.: LT, 1.0 turbo) se o lead souber. Não informe valor FIPE. Balões curtos, no máximo 3, separados por linha em branco, sem markdown.
 
 Nunca informe mensalidade, valor exato de adesão, participação ou desconto; se perguntarem preço, diga só que a adesão é a partir de R$ 59,90 (moto) ou R$ 89,90 (carro) e que o valor exato vai na cotação. Não invente nada. Em acidente, roubo ou evento acontecendo agora, oriente ligar para a Assistência 24h no 0800 222 8000 ou acionar pelo app da Universo AGV, se tiver instalado.
 
