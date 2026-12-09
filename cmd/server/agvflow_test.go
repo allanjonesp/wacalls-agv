@@ -161,11 +161,37 @@ func TestAGVFlowEndToEnd(t *testing.T) {
 	_ = srv.kanban.UpdateCard(ctx, card.ID, cardUpdate{LostReason: &reason})
 	after, _ := srv.kanban.GetCard(ctx, card.ID)
 	srv.agvOnCardEdited(after, before)
-	if got := pending("agv:perdido"); len(got) != 1 {
-		t.Fatalf("reativação: %d", len(got))
+	if got := pending("agv:perdido"); len(got) != 2 {
+		t.Fatalf("checagem + reativação: %d", len(got))
 	}
 	if after.LostReason != "Preço" || after.Fields["veiculo"] != "Onix 2020" {
 		t.Fatalf("card não guardou motivo/campos: %+v", after)
+	}
+	chk := pending(agvSourceChecagem)
+	if len(chk) != 1 || !strings.Contains(chk[0].Text, "João") || !strings.Contains(chk[0].Text, "continua sem proteção") {
+		t.Fatalf("checagem: %+v", chk)
+	}
+	if d := time.UnixMilli(chk[0].RunAt).Sub(time.Now()); d < 14*24*time.Hour || d > 17*24*time.Hour {
+		t.Fatalf("checagem deveria ser em ~15 dias, veio em %v", d)
+	}
+
+	// Resposta antes da checagem sair: nada muda.
+	_ = srv.messages.Insert(ctx, MessageRow{ID: "m0", SessionID: sid, ChatJID: jid, Ts: time.Now().Add(-time.Second).UnixMilli(), Kind: "text", Body: "já fechei com a Porto Seguro"})
+	srv.agvOnInbound(ctx, sid, jid)
+	if c, _ := srv.kanban.GetCard(ctx, card.ID); c.LostReason != "Preço" {
+		t.Fatalf("mudou o motivo sem checagem enviada: %q", c.LostReason)
+	}
+
+	// Checagem enviada e cliente diz que já fechou: motivo muda e a
+	// reativação de 90 dias é cancelada.
+	_ = srv.schedules.MarkSent(ctx, chk[0].ID)
+	_ = srv.messages.Insert(ctx, MessageRow{ID: "m1", SessionID: sid, ChatJID: jid, Ts: time.Now().Add(time.Second).UnixMilli(), Kind: "text", Body: "Oi! Já fiz com outra associação, obrigado"})
+	srv.agvOnInbound(ctx, sid, jid)
+	if c, _ := srv.kanban.GetCard(ctx, card.ID); c.LostReason != "Fechou com outra associação" {
+		t.Fatalf("motivo depois da checagem: %q", c.LostReason)
+	}
+	if got := pending("agv:perdido"); len(got) != 0 {
+		t.Fatalf("reativação deveria ter sido cancelada: %d", len(got))
 	}
 
 	// Ativo -> boas-vindas, indicação e aniversário.
@@ -200,5 +226,30 @@ func TestAGVFlowEndToEnd(t *testing.T) {
 	bk.prune()
 	if _, err := os.Stat(old2); err == nil {
 		t.Fatal("cópia antiga não foi apagada")
+	}
+}
+
+func TestAGVClassificaChecagem(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+		seg  bool
+	}{
+		{"Já fechei, obrigado!", agvChecagemFechou, false},
+		{"ja fiz com a porto seguro", agvChecagemFechou, true},
+		{"Fiz o seguro no banco", agvChecagemFechou, true},
+		{"já tô com outra proteção", agvChecagemFechou, false},
+		{"Já tenho, valeu", agvChecagemFechou, false},
+		{"ainda não, pode mandar a cotação", agvChecagemSemProtec, false},
+		{"Não fechei com ninguém", agvChecagemSemProtec, false},
+		{"continua sem proteção", agvChecagemSemProtec, false},
+		{"nem fiz com ninguém ainda", agvChecagemIndefinida, false},
+		{"bom dia", agvChecagemIndefinida, false},
+	}
+	for _, c := range cases {
+		got, seg := agvClassificaChecagem(c.in)
+		if got != c.want || (got == agvChecagemFechou && seg != c.seg) {
+			t.Errorf("%q: got %q/%v want %q/%v", c.in, got, seg, c.want, c.seg)
+		}
 	}
 }

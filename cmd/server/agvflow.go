@@ -9,7 +9,10 @@ package main
 //	Vistoria agendada  lembrete ao cliente na véspera, às 18h.
 //	Adesão / pagamento lembrete dos documentos em D+2 (para se responder).
 //	Ativo              boas-vindas em 30 min, indicação em D+30, aniversário em D+365.
-//	Perdido            motivo obrigatório; reativação em D+90 se o motivo permitir.
+//	Perdido            motivo obrigatório; se o motivo permitir, checagem em D+15
+//	                   ("já protegeu o veículo?") e reativação em D+90. Se o
+//	                   cliente responder que já fechou, o motivo vira "Fechou
+//	                   com ..." e a reativação é cancelada.
 //
 // Os textos são respostas rápidas com atalho /auto-... (Respostas rápidas):
 // editar o texto muda a mensagem; apagar o atalho desliga aquele passo.
@@ -48,7 +51,7 @@ var agvLostReasons = []string{
 	"Veículo fora do perfil", "Só pesquisando", "Outro",
 }
 
-// Motivos que permitem a mensagem de reativação em D+90.
+// Motivos que permitem a checagem em D+15 e a reativação em D+90.
 var agvReactivateReasons = map[string]bool{"Preço": true, "Sem retorno": true, "Só pesquisando": true, "Outro": true}
 
 type agvStep struct {
@@ -67,6 +70,7 @@ var agvSteps = []agvStep{
 	{"auto-ativo", "Automático: boas-vindas ao associado", "Seja bem-vindo ao Universo AGV, {{primeiro_nome}}! Sua proteção está ativa. Salve este número. A Assistência 24h libera 72 horas após a adesão; em emergência ligue 0800 222 8000 ou acione pelo app Universo AGV."},
 	{"auto-indicacao", "Automático: pedido de indicação D+30", "Oi, {{primeiro_nome}}! Já faz um mês que você está com a gente. Está tudo certo? Se conhece alguém que também precisa proteger o carro ou a moto, me passa o contato que eu cuido do atendimento."},
 	{"auto-aniversario", "Automático: aniversário de adesão", "{{primeiro_nome}}, hoje faz um ano que você protege seu veículo com o Universo AGV. Obrigado pela confiança! Precisando de algo, estou por aqui."},
+	{"auto-perdido-checagem", "Automático: checagem do perdido D+15", "Oi, {{primeiro_nome}}, tudo bem? Passando rapidinho: você conseguiu proteger seu veículo ou ele continua sem proteção? Se ainda estiver sem, te mando uma cotação atualizada, sem compromisso."},
 	{"auto-reativar", "Automático: reativação D+90", "Oi, {{primeiro_nome}}, tudo bem? Há uns meses conversamos sobre a proteção do seu veículo. Se ainda tiver interesse, posso te mandar uma cotação atualizada."},
 }
 
@@ -275,11 +279,113 @@ func (s *server) agvScheduleVistoria(ctx context.Context, c kanbanCard) {
 	s.agvSchedule(ctx, c, "auto-vistoria", "scheduled", "agv:vistoria", at)
 }
 
+// agvPerdidoChecagemDias: dias depois de perder o lead para perguntar se o
+// cliente já protegeu o veículo.
+const agvPerdidoChecagemDias = 15
+
+// Origem da checagem. Começa com "agv:perdido", então trocar o motivo ou a
+// etapa cancela a checagem junto com a reativação.
+const agvSourceChecagem = "agv:perdido-checagem"
+
 func (s *server) agvScheduleReativar(ctx context.Context, c kanbanCard) {
 	if !agvReactivateReasons[c.LostReason] {
 		return
 	}
-	s.agvSchedule(ctx, c, "auto-reativar", "scheduled", "agv:perdido", agvAt(time.Now(), 90, 10, 0))
+	now := time.Now()
+	s.agvSchedule(ctx, c, "auto-perdido-checagem", "scheduled", agvSourceChecagem, agvAt(now, agvPerdidoChecagemDias, 10, 0))
+	s.agvSchedule(ctx, c, "auto-reativar", "scheduled", "agv:perdido", agvAt(now, 90, 10, 0))
+}
+
+// Respostas à checagem do perdido.
+const (
+	agvChecagemFechou     = "fechou"
+	agvChecagemSemProtec  = "sem"
+	agvChecagemIndefinida = ""
+)
+
+// agvClassificaChecagem lê a resposta do cliente à checagem. É conservadora:
+// só diz "fechou" com frase clara ("já fechei", "fiz com a X", "já tenho
+// seguro"...) e sem "não" logo antes. Diz também se parece seguradora.
+func agvClassificaChecagem(text string) (resultado string, seguradora bool) {
+	t := " " + strings.Join(strings.FieldsFunc(foldText(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}), " ") + " "
+	t = strings.ReplaceAll(t, " jah ", " ja ")
+	negado := func(i int) bool {
+		start := i - 12
+		if start < 0 {
+			start = 0
+		}
+		pre := t[start : i+1]
+		return strings.Contains(pre, " nao ") || strings.Contains(pre, " n ") || strings.Contains(pre, " nem ")
+	}
+	for _, f := range []string{" ainda nao ", " nao fechei ", " nao fiz ", " nao contratei ", " continua sem ", " ta sem ",
+		" esta sem ", " sem protecao ", " sem seguro ", " ainda sem ", " quero cotacao ", " quero a cotacao ", " pode mandar "} {
+		if strings.Contains(t, f) {
+			return agvChecagemSemProtec, false
+		}
+	}
+	for _, f := range []string{" ja fechei ", " ja fiz ", " ja protegi ", " ja contratei ", " ja tenho ", " ja estou com ",
+		" ja to com ", " ja coloquei ", " ja botei ", " ja resolvi ", " ja assegurei ", " ja esta protegido ", " ja ta protegido ",
+		" fechei com ", " fiz com ", " contratei com ", " fechei na ", " fiz na ", " fechei no ", " fiz no ", " fiz o seguro ", " fiz seguro "} {
+		if i := strings.Index(t, f); i >= 0 && !negado(i) {
+			seg := false
+			for _, k := range []string{" segur", " porto ", " azul ", " allianz ", " bradesco ", " hdi ", " tokio ", " mapfre ",
+				" liberty ", " suhai ", " youse ", " itau ", " sulamerica ", " zurich "} {
+				seg = seg || strings.Contains(t, k)
+			}
+			return agvChecagemFechou, seg
+		}
+	}
+	return agvChecagemIndefinida, false
+}
+
+// agvOnInbound roda a cada mensagem recebida. Se o cartão está em Perdido e a
+// checagem já foi enviada, uma resposta "já fechei" registra o motivo
+// ("Fechou com seguradora" ou "Fechou com outra associação") e cancela a
+// reativação de 90 dias. Qualquer outra resposta fica para o Consultor.
+func (s *server) agvOnInbound(ctx context.Context, sessionID, chatJID string) {
+	if !agvAutomationsOn() || s.kanban == nil || s.messages == nil || s.db == nil || isGroupChatJID(chatJID) {
+		return
+	}
+	var sentAt int64
+	err := s.db.QueryRowContext(ctx, `SELECT sent_at FROM scheduled_messages
+		WHERE session_id = ? AND chat_jid = ? AND source = ? AND status = 'sent'
+		ORDER BY sent_at DESC LIMIT 1`, sessionID, chatJID, agvSourceChecagem).Scan(&sentAt)
+	if err != nil || sentAt == 0 || time.Since(time.UnixMilli(sentAt)) > 30*24*time.Hour {
+		return
+	}
+	cards, err := s.kanban.CardsByChat(ctx, sessionID, chatJID)
+	if err != nil || len(cards) == 0 {
+		return
+	}
+	msgs, _ := s.messages.ListMessages(ctx, sessionID, chatJID, 5, 0)
+	var texto []string
+	for _, m := range msgs {
+		if !m.FromMe && m.Ts > sentAt && strings.TrimSpace(m.Body) != "" {
+			texto = append(texto, m.Body)
+		}
+	}
+	res, seg := agvClassificaChecagem(strings.Join(texto, " . "))
+	if res != agvChecagemFechou {
+		return
+	}
+	motivo := "Fechou com outra associação"
+	if seg {
+		motivo = "Fechou com seguradora"
+	}
+	for _, c := range cards {
+		roles := s.agvBoardRoles(ctx, c.BoardID)
+		if roles == nil || roles[c.ColumnID] != agvStagePerdido || !agvReactivateReasons[c.LostReason] {
+			continue
+		}
+		if err := s.kanban.UpdateCard(ctx, c.ID, cardUpdate{LostReason: &motivo}); err != nil {
+			s.log.Warn("fluxo AGV: não registrei o motivo da checagem", "card", c.ID, "err", err)
+			continue
+		}
+		_ = s.schedules.CancelSource(ctx, sessionID, chatJID, "agv:perdido")
+		s.log.Info("fluxo AGV: cliente já protegeu o veículo; reativação cancelada", "card", c.ID, "motivo", motivo)
+	}
 }
 
 // agvOnCardEdited reagenda quando muda a data da vistoria ou o motivo de perda.
@@ -319,13 +425,19 @@ func (s *server) agvSetup(ctx context.Context) {
 		return
 	}
 	const flagTextos, flagQuadro = "agv_fluxo_textos_v1", "agv_fluxo_quadro_v1"
+	// Textos novos de versões seguintes: criados uma vez em quem já tinha a v1.
+	const flagTextosV2 = "agv_fluxo_textos_v2"
 	owner, tenant := s.agvFirstAdmin(ctx)
 	if owner == "" {
 		return // sem admin ainda; tenta no próximo início
 	}
 	if v, _ := s.settings.getKV(ctx, flagTextos); v == "" {
-		s.agvSeedTextos(ctx, owner, tenant)
+		s.agvSeedTextos(ctx, owner, tenant, nil)
 		_ = s.settings.setKV(ctx, flagTextos, time.Now().Format(time.RFC3339))
+	}
+	if v, _ := s.settings.getKV(ctx, flagTextosV2); v == "" {
+		s.agvSeedTextos(ctx, owner, tenant, map[string]bool{"auto-perdido-checagem": true})
+		_ = s.settings.setKV(ctx, flagTextosV2, time.Now().Format(time.RFC3339))
 	}
 	if v, _ := s.settings.getKV(ctx, flagQuadro); v == "" && s.agvSetupBoards(ctx, owner) {
 		_ = s.settings.setKV(ctx, flagQuadro, time.Now().Format(time.RFC3339))
@@ -333,8 +445,13 @@ func (s *server) agvSetup(ctx context.Context) {
 	}
 }
 
-func (s *server) agvSeedTextos(ctx context.Context, owner, tenant string) {
+// agvSeedTextos cria as respostas /auto-... que faltam. only != nil limita aos
+// atalhos listados (textos novos de uma versão seguinte).
+func (s *server) agvSeedTextos(ctx context.Context, owner, tenant string, only map[string]bool) {
 	for _, st := range agvSteps {
+		if only != nil && !only[st.Shortcut] {
+			continue
+		}
 		var n int
 		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM quick_replies WHERE shortcut = ?`, st.Shortcut).Scan(&n)
 		if n > 0 {

@@ -25,7 +25,7 @@ de cada coluna do Kanban.
 | Vistoria feita | 24 h | Lança no sistema da AGV e pede documentos (`/docs`) | Só o alerta de SLA |
 | Adesão / pagamento | 48 h | Envia o Pix da adesão e confere documentos | `/auto-adesao` em 2 dias, se o cliente não responder antes |
 | Ativo | — | Move quando a proteção estiver ativa | `/auto-ativo` em 30 min, `/auto-indicacao` em 30 dias, `/auto-aniversario` em 1 ano |
-| Perdido | — | Escolhe o motivo (obrigatório) | `/auto-reativar` em 90 dias se o motivo for Preço, Sem retorno, Só pesquisando ou Outro |
+| Perdido | — | Escolhe o motivo (obrigatório). Se o cliente responder que ainda está sem proteção, move o cartão de volta para Cotação | Se o motivo for Preço, Sem retorno, Só pesquisando ou Outro: `/auto-perdido-checagem` em 15 dias (pergunta se já protegeu o veículo) e `/auto-reativar` em 90 dias (10h). Se o cliente responder à checagem que já fechou ("já fechei", "fiz com a X", "já tenho seguro"), o motivo vira "Fechou com seguradora" ou "Fechou com outra associação" e a reativação de 90 dias é cancelada |
 
 ## Ficha do lead (clique no cartão)
 Veículo, ano, placa, valor FIPE, uso, cidade/bairro, plano, adesão,
