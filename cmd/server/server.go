@@ -235,6 +235,7 @@ func newServer(ctx context.Context, dbPath, staticDir string, maxCalls int, log 
 		_ = schedules.CancelFollowups(ctx, sessionID, chatJID)
 		go srv.maybeSendOutOfHours(ctx, sessionID, chatJID)
 		go srv.autoRouteChat(ctx, sessionID, chatJID)
+		go srv.agvOnInbound(ctx, sessionID, chatJID)
 	}
 	srv.startScheduleWorker(ctx)
 
