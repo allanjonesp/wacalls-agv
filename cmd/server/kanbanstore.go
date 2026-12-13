@@ -686,6 +686,14 @@ func (s *kanbanStore) UpsertAutomation(ctx context.Context, a kanbanAutomation) 
 	return a, nil
 }
 
+// AutomationBoardID devolve o quadro dono de uma automação (para checar
+// permissão antes de apagar).
+func (s *kanbanStore) AutomationBoardID(ctx context.Context, id string) (string, error) {
+	var b string
+	err := s.db.QueryRowContext(ctx, `SELECT board_id FROM kanban_automations WHERE id = ?`, id).Scan(&b)
+	return b, err
+}
+
 func (s *kanbanStore) DeleteAutomation(ctx context.Context, id string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM kanban_automations WHERE id = ?`, id)
 	return err

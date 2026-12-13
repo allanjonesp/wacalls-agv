@@ -314,6 +314,13 @@ func (s *flowStore) InsertEvent(ctx context.Context, e FlowEventRow) error {
 	return err
 }
 
+// RunFlowID devolve o fluxo de uma execução (para checar permissão).
+func (s *flowStore) RunFlowID(ctx context.Context, runID string) (string, error) {
+	var f string
+	err := s.db.QueryRowContext(ctx, `SELECT flow_id FROM flow_runs WHERE id = ?`, runID).Scan(&f)
+	return f, err
+}
+
 func (s *flowStore) ListEvents(ctx context.Context, runID string) ([]FlowEventRow, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, run_id, ts, COALESCE(node_id,''), event_type, COALESCE(payload,'') FROM flow_run_events WHERE run_id=? ORDER BY id ASC`, runID)
 	if err != nil {

@@ -310,6 +310,14 @@ func (s *server) handleFlowRuns(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleRunEvents(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	flowID, err := s.flows.RunFlowID(r.Context(), id)
+	if err != nil {
+		writeJSON(w, 404, map[string]string{"error": "execução não encontrada"})
+		return
+	}
+	if cur := s.flowAccess(w, r, flowID); cur == nil {
+		return
+	}
 	events, err := s.flows.ListEvents(r.Context(), id)
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
@@ -386,11 +394,19 @@ func (s *server) handleFlowTrace(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"traces": []any{}})
 		return
 	}
+	u := currentUserFromReq(r)
 	if cid := strings.TrimSpace(r.URL.Query().Get("callId")); cid != "" {
 		steps := s.flowTracer.Get(cid)
+		if len(steps) > 0 && !s.userCanAccessSession(u, steps[0].SessionID) {
+			steps = nil
+		}
 		writeJSON(w, 200, map[string]any{"callId": cid, "steps": steps})
 		return
 	}
 	sessionID := strings.TrimSpace(r.URL.Query().Get("sessionId"))
+	if !s.userCanAccessSession(u, sessionID) {
+		writeJSON(w, 200, map[string]any{"traces": []any{}})
+		return
+	}
 	writeJSON(w, 200, map[string]any{"traces": s.flowTracer.ListBySession(sessionID, 20)})
 }

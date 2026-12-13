@@ -30,14 +30,23 @@ func (s *server) registerCampaignRoutes(mux *http.ServeMux) {
 // handleTagChats devolve as conversas marcadas com uma tag, para a campanha
 // montar a lista "todo mundo com a tag X".
 func (s *server) handleTagChats(w http.ResponseWriter, r *http.Request) {
-	if currentUserFromReq(r) == nil {
+	u := currentUserFromReq(r)
+	if u == nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}
-	chats, err := s.tags.ChatsWithTag(r.Context(), r.PathValue("id"))
+	todos, err := s.tags.ChatsWithTag(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
+	}
+	// Só devolve conversas de conexões que o usuário enxerga: uma etiqueta
+	// nunca pode expor contatos de outra empresa.
+	chats := make([]chatComTag, 0, len(todos))
+	for _, c := range todos {
+		if s.userCanAccessSession(u, c.SessionID) {
+			chats = append(chats, c)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"chats": chats})
 }
