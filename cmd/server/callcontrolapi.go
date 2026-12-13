@@ -69,15 +69,15 @@ func (s *server) registerCallControlRoutes(mux *http.ServeMux) {
 	// Música de espera — cobrimos as variantes comuns de URL para o mesmo
 	// handler, evitando 404 por divergência entre front e back.
 	mux.HandleFunc("GET  /api/hold-music", s.requireAuth(s.handleHoldMusicList))
-	mux.HandleFunc("POST /api/hold-music", s.requireAuth(s.handleHoldMusicUploadGlobal))
-	mux.HandleFunc("POST /api/hold-music/upload", s.requireAuth(s.handleHoldMusicUploadGlobal))
-	mux.HandleFunc("PUT  /api/hold-music", s.requireAuth(s.handleHoldMusicSettingsGlobal))
-	mux.HandleFunc("PUT  /api/hold-music/settings", s.requireAuth(s.handleHoldMusicSettingsGlobal))
-	mux.HandleFunc("DELETE /api/hold-music", s.requireAuth(s.handleHoldMusicDeleteGlobal))
+	mux.HandleFunc("POST /api/hold-music", s.requireAdmin(s.handleHoldMusicUploadGlobal))
+	mux.HandleFunc("POST /api/hold-music/upload", s.requireAdmin(s.handleHoldMusicUploadGlobal))
+	mux.HandleFunc("PUT  /api/hold-music", s.requireAdmin(s.handleHoldMusicSettingsGlobal))
+	mux.HandleFunc("PUT  /api/hold-music/settings", s.requireAdmin(s.handleHoldMusicSettingsGlobal))
+	mux.HandleFunc("DELETE /api/hold-music", s.requireAdmin(s.handleHoldMusicDeleteGlobal))
 	mux.HandleFunc("GET    /api/hold-music/global", s.requireAuth(s.handleHoldMusicGetGlobal))
-	mux.HandleFunc("POST   /api/hold-music/global", s.requireAuth(s.handleHoldMusicUploadGlobal))
-	mux.HandleFunc("DELETE /api/hold-music/global", s.requireAuth(s.handleHoldMusicDeleteGlobal))
-	mux.HandleFunc("PUT    /api/hold-music/global/config", s.requireAuth(s.handleHoldMusicSettingsGlobal))
+	mux.HandleFunc("POST   /api/hold-music/global", s.requireAdmin(s.handleHoldMusicUploadGlobal))
+	mux.HandleFunc("DELETE /api/hold-music/global", s.requireAdmin(s.handleHoldMusicDeleteGlobal))
+	mux.HandleFunc("PUT    /api/hold-music/global/config", s.requireAdmin(s.handleHoldMusicSettingsGlobal))
 
 	mux.HandleFunc("POST /api/queues/{id}/hold-music", s.requireAuth(s.handleHoldMusicUploadQueue))
 	mux.HandleFunc("POST /api/queues/{id}/hold-music/upload", s.requireAuth(s.handleHoldMusicUploadQueue))
@@ -91,9 +91,9 @@ func (s *server) registerCallControlRoutes(mux *http.ServeMux) {
 
 	// Aliases usados pelo frontend atual (/api/holdmusic/...).
 	mux.HandleFunc("GET    /api/holdmusic/global", s.requireAuth(s.handleHoldMusicGetGlobal))
-	mux.HandleFunc("POST   /api/holdmusic/global", s.requireAuth(s.handleHoldMusicUploadGlobal))
-	mux.HandleFunc("DELETE /api/holdmusic/global", s.requireAuth(s.handleHoldMusicDeleteGlobal))
-	mux.HandleFunc("PUT    /api/holdmusic/global/config", s.requireAuth(s.handleHoldMusicSettingsGlobal))
+	mux.HandleFunc("POST   /api/holdmusic/global", s.requireAdmin(s.handleHoldMusicUploadGlobal))
+	mux.HandleFunc("DELETE /api/holdmusic/global", s.requireAdmin(s.handleHoldMusicDeleteGlobal))
+	mux.HandleFunc("PUT    /api/holdmusic/global/config", s.requireAdmin(s.handleHoldMusicSettingsGlobal))
 
 	mux.HandleFunc("GET    /api/holdmusic/queue/{id}", s.requireAuth(s.handleHoldMusicGetQueue))
 	mux.HandleFunc("POST   /api/holdmusic/queue/{id}", s.requireAuth(s.handleHoldMusicUploadQueue))
@@ -404,6 +404,10 @@ func (s *server) handleHoldMusicUploadGlobal(w http.ResponseWriter, r *http.Requ
 
 func (s *server) handleHoldMusicUploadQueue(w http.ResponseWriter, r *http.Request) {
 	rawID := strings.TrimSpace(r.PathValue("id"))
+	if rawID != "" && rawID != "global" && !s.canManageQueue(r, rawID) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "fila não encontrada"})
+		return
+	}
 	if rawID == "" || rawID == "global" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "queue id required"})
 		return
@@ -487,6 +491,10 @@ func (s *server) handleHoldMusicSettingsGlobal(w http.ResponseWriter, r *http.Re
 
 func (s *server) handleHoldMusicSettingsQueue(w http.ResponseWriter, r *http.Request) {
 	rawID := strings.TrimSpace(r.PathValue("id"))
+	if rawID != "" && rawID != "global" && !s.canManageQueue(r, rawID) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "fila não encontrada"})
+		return
+	}
 	if rawID == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "queue id required"})
 		return
@@ -547,6 +555,10 @@ func (s *server) handleHoldMusicDeleteGlobal(w http.ResponseWriter, r *http.Requ
 
 func (s *server) handleHoldMusicDeleteQueue(w http.ResponseWriter, r *http.Request) {
 	rawID := strings.TrimSpace(r.PathValue("id"))
+	if rawID != "" && rawID != "global" && !s.canManageQueue(r, rawID) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "fila não encontrada"})
+		return
+	}
 	if rawID == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "queue id required"})
 		return
@@ -583,6 +595,10 @@ func (s *server) handleHoldMusicGetGlobal(w http.ResponseWriter, r *http.Request
 
 func (s *server) handleHoldMusicGetQueue(w http.ResponseWriter, r *http.Request) {
 	rawID := strings.TrimSpace(r.PathValue("id"))
+	if rawID != "" && rawID != "global" && !s.canManageQueue(r, rawID) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "fila não encontrada"})
+		return
+	}
 	if rawID == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "queue id required"})
 		return

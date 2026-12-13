@@ -45,6 +45,9 @@ type cloudEnableReq struct {
 
 func (s *server) handleCloudEnable(w http.ResponseWriter, r *http.Request) {
 	sid := r.PathValue("sid")
+	if s.sessionByID(w, r, sid) == nil {
+		return
+	}
 	var body cloudEnableReq
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "json inválido"})
@@ -86,6 +89,9 @@ func (s *server) handleCloudEnable(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleCloudDisable(w http.ResponseWriter, r *http.Request) {
 	sid := r.PathValue("sid")
+	if s.sessionByID(w, r, sid) == nil {
+		return
+	}
 	if err := s.sessStore.setMode(r.Context(), sid, "whatsmeow"); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -95,6 +101,9 @@ func (s *server) handleCloudDisable(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleCloudGet(w http.ResponseWriter, r *http.Request) {
 	sid := r.PathValue("sid")
+	if s.sessionByID(w, r, sid) == nil {
+		return
+	}
 	row, err := s.sessStore.getByID(r.Context(), sid)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "sessão não encontrada"})
@@ -135,6 +144,9 @@ func (s *server) cloudClientForSession(ctx context.Context, sid string) (*clouda
 
 func (s *server) handleCloudTemplates(w http.ResponseWriter, r *http.Request) {
 	sid := r.PathValue("sid")
+	if s.sessionByID(w, r, sid) == nil {
+		return
+	}
 	c, _, err := s.cloudClientForSession(r.Context(), sid)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -150,6 +162,9 @@ func (s *server) handleCloudTemplates(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleCloudTestSend(w http.ResponseWriter, r *http.Request) {
 	sid := r.PathValue("sid")
+	if s.sessionByID(w, r, sid) == nil {
+		return
+	}
 	var body struct {
 		To       string `json:"to"`
 		Template string `json:"template"`
@@ -185,6 +200,9 @@ func (s *server) handleCloudTestSend(w http.ResponseWriter, r *http.Request) {
 // cloud-mode sessions (text, media, template, interactive).
 func (s *server) handleCloudSend(w http.ResponseWriter, r *http.Request) {
 	sid := r.PathValue("sid")
+	if s.sessionByID(w, r, sid) == nil {
+		return
+	}
 	var body struct {
 		To          string                    `json:"to"`
 		Kind        string                    `json:"kind"` // text|image|audio|video|document|sticker|template|interactive

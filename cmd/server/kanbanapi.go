@@ -334,6 +334,10 @@ func (s *server) handleKBCardsByChat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "sid and jid required"})
 		return
 	}
+	if !s.userCanAccessSession(currentUserFromReq(r), sid) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such session"})
+		return
+	}
 	cards, err := s.kanban.CardsByChat(r.Context(), sid, jid)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -380,6 +384,11 @@ func (s *server) handleKBAutomUpsert(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleKBAutomDelete(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	boardID, err := s.kanban.AutomationBoardID(r.Context(), id)
+	if err != nil || !s.canManageBoard(r, boardID) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "automação não encontrada"})
+		return
+	}
 	if err := s.kanban.DeleteAutomation(r.Context(), id); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return

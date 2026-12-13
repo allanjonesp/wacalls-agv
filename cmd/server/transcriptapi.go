@@ -23,6 +23,10 @@ func (s *server) handleTranscriptList(w http.ResponseWriter, r *http.Request) {
 	sessionID := strings.TrimSpace(q.Get("sessionId"))
 	chatJID := strings.TrimSpace(q.Get("chatJid"))
 	scope := strings.TrimSpace(q.Get("scope"))
+	if !s.userCanAccessSession(currentUserFromReq(r), sessionID) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such session"})
+		return
+	}
 
 	var (
 		rows []transcriptRow
@@ -48,6 +52,10 @@ func (s *server) handleTranscriptList(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleTranscriptSearch(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	if !s.userCanAccessSession(currentUserFromReq(r), strings.TrimSpace(q.Get("sessionId"))) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such session"})
+		return
+	}
 	rows, err := s.transcripts.Search(r.Context(),
 		strings.TrimSpace(q.Get("sessionId")),
 		strings.TrimSpace(q.Get("chatJid")),
@@ -86,7 +94,7 @@ func (s *server) handleTranscriptCreate(w http.ResponseWriter, r *http.Request) 
 
 	// Cached result unless the caller explicitly asks to redo it.
 	if !body.Force {
-		if row, err := s.transcripts.Get(r.Context(), body.Scope, body.RefID); err == nil && row.Status == "done" {
+		if row, err := s.transcripts.Get(r.Context(), body.Scope, body.RefID); err == nil && row.Status == "done" && s.userCanAccessSession(currentUserFromReq(r), row.SessionID) {
 			writeJSON(w, http.StatusOK, row)
 			return
 		}
@@ -102,6 +110,10 @@ func (s *server) handleTranscriptCreate(w http.ResponseWriter, r *http.Request) 
 	path, mime, chatJID, sessionID, err := s.resolveTranscribable(r.Context(), body)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if !s.userCanAccessSession(currentUserFromReq(r), sessionID) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such session"})
 		return
 	}
 
@@ -190,6 +202,11 @@ func localMediaPath(p string) string {
 }
 
 func (s *server) handleTranscriptDelete(w http.ResponseWriter, r *http.Request) {
+	row, err := s.transcripts.Get(r.Context(), r.PathValue("scope"), r.PathValue("refId"))
+	if err != nil || !s.userCanAccessSession(currentUserFromReq(r), row.SessionID) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "transcrição não encontrada"})
+		return
+	}
 	if err := s.transcripts.Delete(r.Context(), r.PathValue("scope"), r.PathValue("refId")); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
